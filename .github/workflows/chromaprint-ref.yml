@@ -1,0 +1,35 @@
+# Temporary: reference data for the app's own Chromaprint fingerprinter (app/js/chromaprint.js).
+# Prints the Chromaprint 1.5.1 algorithm source and fpcalc's raw fingerprints of a few Creative Commons songs.
+name: Chromaprint reference
+on:
+  push:
+    branches: [chromaprint-ref]
+jobs:
+  ref:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q libchromaprint-tools ffmpeg && fpcalc -version
+      - name: Chromaprint source
+        run: |
+          git clone -q --depth 1 --branch v1.5.1 https://github.com/acoustid/chromaprint.git cp
+          cd cp/src
+          for f in fingerprinter_configuration.h fingerprinter_configuration.cpp classifier.h filter.h filter_utils.h quantizer.h image.h integral_image.h chroma.h chroma.cpp chroma_filter.h chroma_filter.cpp chroma_normalizer.h fft_frame.h fft.cpp fft.h fingerprint_calculator.cpp fingerprint_compressor.cpp fingerprinter.cpp audio_processor.cpp utils.h utils/base64.cpp utils/pack_int3_array.h utils/pack_int5_array.h; do echo "=========== $f"; cat "$f" || true; done
+      - name: Songs
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/librosa/data.git ld
+          cd ld && git sparse-checkout set audio && cd ..
+          mkdir -p out
+          for f in ld/audio/Kevin_MacLeod_-_Vibe_Ace.hq.ogg ld/audio/admiralbob77_-_Choice_-_Drum-bass.hq.ogg "ld/audio/Karissa_Hobbs_-_Lets_Go_Fishin.hq.ogg"; do
+            b=$(basename "$f" .hq.ogg)
+            ffmpeg -loglevel error -y -i "$f" -ac 1 -ar 11025 -c:a pcm_s16le "out/$b-11025.wav"
+            fpcalc -raw -json -length 120 "out/$b-11025.wav" > "out/$b-11025.raw.json"
+            fpcalc -json -length 120 "out/$b-11025.wav" > "out/$b-11025.json"
+            fpcalc -raw -json -length 120 "$f" > "out/$b-orig.raw.json"
+            fpcalc -json -length 120 "$f" > "out/$b-orig.json"
+          done
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromaprint-ref
+          path: out
