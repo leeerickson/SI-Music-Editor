@@ -4,7 +4,7 @@ A music editor for dance teachers. Open a song, see it in counts of 8, highlight
 
 Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Workbook, SI Class Player, SI Storage, SI Screensaver).
 
-## What works now (0.8)
+## What works now (0.8, released 2026-12-17)
 
 - **Beat mapping** with [Beat This!](https://github.com/CPJKU/beat_this) (ISMIR 2024, MIT licence), run inside the app with onnxruntime-web; no internet needed. A simpler onset-based beat finder takes over if the model can't run.
 - **Counts of 8** drawn on the waveform, each 8 in its own colour, the 1s as tall lines. 3/4 songs are counted in 6s. A short bar restarts the count at the next bar.
