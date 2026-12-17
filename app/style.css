@@ -104,10 +104,19 @@ main{flex:1; min-height:0; overflow:auto; position:relative}
 .btn.fix b{font-weight:600; font-size:13px}
 .btn.fix span{grid-column:1; font-size:11.5px; color:var(--muted); line-height:1.35}
 .btn.fix kbd{grid-column:2; grid-row:1 / span 2; align-self:center}
+.btn.lit{border-color:var(--accent); background:rgba(143,137,255,.16); color:#fff}
 .btn.fix.lit{border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset}
 .sel-info{min-height:40px}
 .sel-info b{color:var(--ink); font-weight:600}
 .sel-actions{display:flex; align-items:center; gap:8px; margin:10px 0 12px}
+.undo-box{display:inline-flex; align-items:center; gap:6px; padding-left:12px; border-left:1px solid var(--line)}
+.undo-label{max-width:220px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.toggle.small span{padding:4px 10px; font-size:12px}
+.sel-actions{flex-wrap:wrap}
+.joins{display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:10px 0; border-top:1px solid var(--line)}
+.joins b{color:var(--ink); font-weight:600}
+.save-row{display:flex; gap:8px; padding:10px 0 12px; border-top:1px solid var(--line)}
+.counts-cv.moving{cursor:copy}
 .tempo{border-top:1px solid var(--line); padding-top:10px; font-size:12.5px; color:var(--muted)}
 .tempo b{color:var(--ink); font-weight:600}
 @media (max-width:1100px){ .row.two{grid-template-columns:1fr} }

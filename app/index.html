@@ -30,6 +30,10 @@
 <symbol id="i-zoom-out" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/><line x1="8" x2="14" y1="11" y2="11"/></symbol>
 <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></symbol>
 <symbol id="i-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+<symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+<symbol id="i-trending-down" viewBox="0 0 24 24"><polyline points="22 17 13.5 8.5 8.5 13.5 2 7"/><polyline points="16 17 22 17 22 11"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></symbol>
+<symbol id="i-headphones" viewBox="0 0 24 24"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></symbol>
 </svg>
 
 <header class="top">
@@ -53,8 +57,8 @@
       <ol class="steps">
         <li><div><b>Open a song.</b> The beats are mapped and every count of 8 is marked.</div></li>
         <li><div><b>Check the counts.</b> Play along. If the 1 is off, click the real 1 and press <kbd>1</kbd>.</div></li>
-        <li><div><b>Cut, move or repeat 8-counts.</b> The joins are made for you, on the beat. <span class="soon">Next version</span></div></li>
-        <li><div><b>Polish and save.</b> Audio Fixer and Mid Verb, then WAV or MP3. <span class="soon">Coming</span></div></li>
+        <li><div><b>Cut, move or repeat 8-counts.</b> The joins are made for you, on the beat.</div></li>
+        <li><div><b>Save it</b> as a WAV file, ready for class. Audio Fixer and Mid Verb <span class="soon">Coming</span></div></li>
       </ol>
     </div>
   </section>
@@ -88,6 +92,11 @@
         <button class="btn round" id="btnHome" title="Back to the start (Home)"><svg><use href="#i-rotate-ccw"/></svg></button>
         <button class="btn round play" id="btnPlay" title="Play / pause (Space)"><svg id="playIcon"><use href="#i-play"/></svg></button>
         <div class="time mono"><span id="tNow">0:00.0</span><span class="muted"> / <span id="tLen">0:00.0</span></span></div>
+        <div class="undo-box">
+          <button class="btn small icon" id="btnUndo" title="Undo (Ctrl Z)"><svg><use href="#i-undo"/></svg></button>
+          <button class="btn small icon" id="btnRedo" title="Redo (Ctrl Y)"><svg><use href="#i-redo"/></svg></button>
+          <span class="undo-label muted" id="undoLabel"></span>
+        </div>
         <div class="spacer"></div>
         <label class="toggle" title="A click on every beat, louder on the 1"><input type="checkbox" id="chkClick"><span><svg><use href="#i-metronome"/></svg>Count-along click</span></label>
         <label class="mini">Click<input type="range" id="clickVol" min="0" max="1" step="0.01" value="0.6"></label>
@@ -97,10 +106,7 @@
 
     <div class="row two">
       <div class="panel fixes">
-        <div class="panel-head"><h3>Check the counts</h3><div class="spacer"></div>
-          <button class="btn small icon" id="btnUndo" title="Undo (Ctrl Z)"><svg><use href="#i-undo"/></svg></button>
-          <button class="btn small icon" id="btnRedo" title="Redo (Ctrl Y)"><svg><use href="#i-redo"/></svg></button>
-        </div>
+        <div class="panel-head"><h3>Check the counts</h3></div>
         <p class="muted" id="fixHint">Click a beat to pick it. Every count of 8 is a coloured block; the 1s are the tall lines.</p>
         <div class="fix-grid">
           <button class="btn fix" id="fxOne" disabled><b>This is the 1</b><span>Shift every count so the picked beat is a 1</span><kbd>1</kbd></button>
@@ -112,12 +118,25 @@
         </div>
       </div>
       <div class="panel sel">
-        <div class="panel-head"><h3>Selection</h3><div class="spacer"></div><button class="btn small" id="btnExport" title="Save the counts as text (Ctrl Shift E)"><svg><use href="#i-file-text"/></svg>Counts as text</button></div>
-        <div id="selInfo" class="sel-info muted">Drag across the counts to select them. Selections always cover whole counts.</div>
+        <div class="panel-head"><h3>Edit the song</h3><div class="spacer"></div>
+          <label class="toggle small" title="Selections and moves snap to whole counts of 8, so every 1 stays a 1"><input type="checkbox" id="chkSnap" checked><span>Whole eights</span></label>
+        </div>
+        <div id="selInfo" class="sel-info muted">Drag across the counts to select them.</div>
         <div class="sel-actions">
-          <button class="btn" disabled title="Coming in the next version"><svg><use href="#i-scissors"/></svg>Cut</button>
-          <button class="btn" disabled title="Coming in the next version"><svg><use href="#i-arrow-right-left"/></svg>Move</button>
-          <span class="soon">Editing comes in the next version</span>
+          <button class="btn" id="edCut" disabled title="Take the selection out (Delete)"><svg><use href="#i-scissors"/></svg>Cut</button>
+          <button class="btn" id="edMove" disabled title="Move the selection: then click where it goes (M)"><svg><use href="#i-arrow-right-left"/></svg>Move</button>
+          <button class="btn" id="edRepeat" disabled title="Play the selection twice (Ctrl D)"><svg><use href="#i-repeat"/></svg>Repeat</button>
+          <button class="btn" id="edFade" disabled title="End the song here: fade out over the selection, drop everything after it"><svg><use href="#i-trending-down"/></svg>Fade out</button>
+        </div>
+        <div class="joins" id="joinBox">
+          <span id="joinInfo" class="muted">No edits yet. The original song is never changed.</span>
+          <div class="spacer"></div>
+          <button class="btn small" id="edHear" title="Play a few seconds around the next join (J)" disabled><svg><use href="#i-headphones"/></svg>Hear the next join</button>
+          <button class="btn small" id="edOriginal" title="Back to the whole song as it was" disabled>Original song</button>
+        </div>
+        <div class="save-row">
+          <button class="btn primary" id="btnSave" title="Save the edited song as a WAV file (Ctrl S)"><svg><use href="#i-save"/></svg>Save edited song</button>
+          <button class="btn" id="btnExport" title="Save the counts as text (Ctrl Shift E)"><svg><use href="#i-file-text"/></svg>Counts as text</button>
         </div>
         <div class="tempo" id="tempoInfo"></div>
       </div>
@@ -125,6 +144,7 @@
   </section>
 </main>
 <script src="js/counts.js"></script>
+<script src="js/edit.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

@@ -1,5 +1,7 @@
 /* SI Music Editor: the window. Opens a song, has it beat-mapped, draws the counts of 8, plays with a count-along
- * click, and applies the teacher's count fixes (with undo). Editing (cut / move / repeat) comes next. */
+ * click, applies the teacher's count fixes, and cuts, moves and repeats counts of 8 (edit.js), all with undo.
+ * The song's own beat map (srcMap) and the edit (pieces of the song) are what's kept; the map on screen and the
+ * audio that plays are made from them after every change. */
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -9,9 +11,14 @@
   const CACHE_VERSION = 2; // 2: beats lined up with the drum attacks (0.1.1)
 
   const S = {
-    song: null,          // { name, path, hash, buffer, duration, peaks, peakRate }
-    map: null,           // current beat map (see counts.js)
-    detected: null,      // the map as first found
+    song: null,          // { name, path, hash, src (AudioBuffer of the file), srcCh, buffer (edited), duration (edited), peaks, peakRate }
+    srcMap: null,        // the song's beat map (see counts.js), in the song's own time
+    edit: null,          // pieces of the song (see edit.js)
+    map: null,           // the beat map of the edited song: what's on screen
+    srcIndex: [],        // edited beat -> song beat
+    joins: [],           // [{ t, xfade, gainDb }] edited times
+    mode: null,          // 'move' while waiting for the click that says where the selection goes
+    detected: null,      // the song's map as first found
     engine: '', note: '',
     undo: [], redo: [],
     view: { start: 0, zoom: 2 },    // zoom = index into ZOOMS (eights on screen)
@@ -79,14 +86,20 @@
     try {
       const f = await api.readSong(file);
       audio();
-      const buffer = await ctx.decodeAudioData(f.bytes.slice(0));
-      S.song = { name: f.name, path: f.path, hash: f.hash, buffer, duration: buffer.duration };
-      buildPeaks();
+      // decode at the file's own sample rate, so a saved edit keeps it (playback resamples on the fly)
+      const rate = Edit.sampleRateOf(new Uint8Array(f.bytes)) || ctx.sampleRate;
+      const src = await new OfflineAudioContext(1, 1, rate).decodeAudioData(f.bytes.slice(0));
+      const srcCh = []; for (let c = 0; c < src.numberOfChannels; c++) srcCh.push(src.getChannelData(c));
+      S.song = { name: f.name, path: f.path, hash: f.hash, src, srcCh, buffer: src, duration: src.duration };
+      S.edit = Edit.whole(src.duration); S.mode = null;
       const cached = await api.cacheGet(f.hash);
       if (cached && cached.version === CACHE_VERSION && cached.map) {
-        S.map = cached.map; S.detected = cached.detected || cached.map; S.engine = cached.engine; S.note = cached.note || '';
+        S.srcMap = cached.map; S.detected = cached.detected || cached.map; S.engine = cached.engine; S.note = cached.note || '';
+        if (cached.edit && cached.edit.segs && cached.edit.segs.length) S.edit = Edit.cloneEdit(cached.edit);
       } else await analyse();
-      S.undo = []; S.redo = []; S.pick = -1; S.sel = null; S.view.start = Math.max(0, (S.map.beats[S.map.anchors[0]] || 0) - 0.4); playFrom = 0;
+      S.undo = []; S.redo = []; S.pick = -1; S.sel = null; playFrom = 0;
+      rebuild();
+      S.view.start = Math.max(0, (S.map.beats[S.map.anchors[0]] || 0) - 0.4);
       showEditor();
     } catch (e) {
       hideBusy(); alertNote(`Couldn't open ${file.split(/[\\/]/).pop()}: ${e.message}`);
@@ -97,18 +110,39 @@
     showBusy('Mapping the beats', 0, 'Listening to the song');
     const sr = 22050, len = Math.ceil(S.song.duration * sr);
     const off = new OfflineAudioContext(1, len, sr), s = off.createBufferSource();
-    s.buffer = S.song.buffer; s.connect(off.destination); s.start();
+    s.buffer = S.song.src; s.connect(off.destination); s.start();
     const mono = (await off.startRendering()).getChannelData(0);
     const r = await api.analyse(mono, { engine: engine || 'auto' });
     S.engine = r.engine; S.note = r.note;
-    S.map = { beats: r.beats, strength: r.strength, isDown: r.isDown, meter: r.meter, anchors: r.anchors };
-    S.detected = Counts.clone(S.map);
+    S.srcMap = { beats: r.beats, strength: r.strength, isDown: r.isDown, meter: r.meter, anchors: r.anchors };
+    S.detected = Counts.clone(S.srcMap);
     await save();
   }
-  const save = () => S.song && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.map, detected: S.detected, name: S.song.name });
+  const save = () => S.song && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, name: S.song.name });
+
+  /** Make the edited song from the song and the edit: its beat map, its audio, its waveform. */
+  let renderedFor = null;
+  function rebuild() {
+    const d = Edit.deriveMap(S.srcMap, S.edit, S.song.src.duration);
+    S.map = d.map; S.srcIndex = d.srcIndex;
+    const key = JSON.stringify(S.edit);
+    if (key !== renderedFor) {
+      renderedFor = key;
+      if (Edit.isWhole(S.edit, S.song.src.duration)) { S.song.buffer = S.song.src; S.song.rendered = S.song.srcCh; S.joins = []; }
+      else {
+        const t = Counts.tempo(S.srcMap), r = Edit.render(S.song.srcCh, S.song.src.sampleRate, S.edit, t.bpm ? 60 / t.bpm : 0.5);
+        const b = audio().createBuffer(r.channels.length, r.channels[0].length, S.song.src.sampleRate);
+        r.channels.forEach((c, i) => b.copyToChannel(c, i));
+        S.song.buffer = b; S.song.rendered = r.channels; S.joins = r.joins;
+      }
+      S.song.duration = S.song.buffer.duration;
+      buildPeaks();
+    }
+    if (S.pick >= S.map.beats.length) S.pick = -1;
+  }
 
   function buildPeaks() {
-    const b = S.song.buffer, n = b.length, ch = []; for (let c = 0; c < b.numberOfChannels; c++) ch.push(b.getChannelData(c));
+    const b = S.song.buffer, ch = S.song.rendered, n = ch[0].length;
     const H = 128, m = Math.ceil(n / H), mn = new Float32Array(m), mx = new Float32Array(m);
     for (let i = 0; i < m; i++) {
       let lo = 1, hi = -1;
@@ -128,14 +162,19 @@
     hideBusy();
     $('empty').hidden = true; $('editor').hidden = false; $('songBox').hidden = false; $('chips').hidden = false;
     $('songName').textContent = S.song.name.replace(/\.[^.]+$/, '');
-    const b = S.song.buffer;
-    $('songMeta').textContent = `${fmt(S.song.duration, 0)} · ${b.numberOfChannels === 1 ? 'mono' : 'stereo'}`;
-    $('tLen').textContent = fmt(S.song.duration);
     $('note').hidden = !S.note; $('note').textContent = S.note;
     refresh();
   }
   function refresh() {
     S.lay = Counts.layout(S.map);
+    const b = S.song.src, edited = !Edit.isWhole(S.edit, b.duration);
+    $('songMeta').textContent = `${edited ? `edited ${fmt(S.song.duration, 0)}, was ${fmt(b.duration, 0)}` : fmt(b.duration, 0)} · ${b.numberOfChannels === 1 ? 'mono' : 'stereo'} · ${(b.sampleRate / 1000).toFixed(b.sampleRate % 1000 ? 1 : 0)} kHz`;
+    $('tLen').textContent = fmt(S.song.duration);
+    const nj = S.joins.length;
+    $('joinInfo').innerHTML = !edited ? 'No edits yet. The original song file is never changed.'
+      : `<b>${nj} join${nj === 1 ? '' : 's'}</b>${S.edit.fadeOut ? ' and a fade-out ending' : ''}. Each join is on the beat, just before the drum hit.`;
+    $('edHear').disabled = !nj; $('edOriginal').disabled = !edited;
+    $('undoLabel').textContent = S.undo.length ? 'Undo: ' + S.undo[S.undo.length - 1].label : '';
     const t = Counts.tempo(S.map);
     const ce = $('chipEngine');
     ce.textContent = S.engine === 'beat-this' ? 'Beat This! mapping' : 'Simple beat finder';
@@ -146,6 +185,10 @@
     $('tempoInfo').innerHTML = `<b>${t.bpm.toFixed(1)} BPM</b>, ${steady ? 'steady' : `the tempo moves about ${t.drift.toFixed(0)}% (a live band, or a song that builds)`}. ${S.map.beats.length} beats, ${countPhrases()} ${S.lay.P === 6 ? 'six' : 'eight'}-counts.`;
     $('fxOne').disabled = $('fxRestart').disabled = S.pick < 0;
     $('btnUndo').disabled = !S.undo.length; $('btnRedo').disabled = !S.redo.length;
+    $('btnUndo').title = S.undo.length ? `Undo ${S.undo[S.undo.length - 1].label} (Ctrl Z)` : 'Undo (Ctrl Z)';
+    $('btnRedo').title = S.redo.length ? `Redo ${S.redo[S.redo.length - 1].label} (Ctrl Y)` : 'Redo (Ctrl Y)';
+    for (const id of ['edCut', 'edMove', 'edRepeat', 'edFade']) $(id).disabled = !S.sel;
+    $('edMove').classList.toggle('lit', S.mode === 'move'); cv.classList.toggle('moving', S.mode === 'move');
     $('zoomLabel').textContent = `${ZOOMS[S.view.zoom]} ${S.lay.P === 6 ? 'six' : 'eight'}${ZOOMS[S.view.zoom] > 1 ? 's' : ''}`;
     selInfo(); draw();
   }
@@ -155,33 +198,101 @@
 
   function selInfo() {
     const el = $('selInfo');
-    if (!S.sel) { el.innerHTML = 'Drag across the counts to select them. Selections always cover whole counts.'; return; }
-    const { a, b } = S.sel, n = b - a + 1, P = S.lay.P;
-    const t0 = S.map.beats[a], t1 = b + 1 < S.map.beats.length ? S.map.beats[b + 1] : S.song.duration;
+    const P = S.lay ? S.lay.P : 8, word = P === 6 ? 'six' : 'eight';
+    if (S.mode === 'move') { el.innerHTML = `<b>Click where it goes.</b> It goes in before the ${$('chkSnap').checked ? `1 you click` : 'beat you click'}. <kbd>Esc</kbd> cancels.`; return; }
+    if (!S.sel) { el.innerHTML = `Drag across the counts to select them${$('chkSnap').checked ? `: whole ${word}-counts are picked for you` : ''}. Then cut, move or repeat them.`; return; }
+    const { a, b } = S.sel, n = b - a + 1;
+    const [t0, t1] = selRange();
     let txt = `<b>${phraseName(a)}, count ${S.lay.count[a]}</b> to <b>${phraseName(b)}, count ${S.lay.count[b]}</b>: ${n} counts, ${(t1 - t0).toFixed(1)} s.`;
-    if (n % P) txt += ` <br>That isn't whole ${P === 6 ? 'six' : 'eight'}-counts: cutting it would move every later 1 by ${n % P} count${n % P > 1 ? 's' : ''}.`;
-    else txt += ` <br>That's ${n / P} whole ${P === 6 ? 'six' : 'eight'}-count${n / P > 1 ? 's' : ''}, so a cut keeps every later 1 on a 1.`;
+    if (n % P) txt += ` <br>That isn't whole ${word}-counts: cutting it would move every later 1 by ${n % P} count${n % P > 1 ? 's' : ''}.`;
+    else txt += ` <br>That's ${n / P} whole ${word}-count${n / P > 1 ? 's' : ''}, so every later 1 stays on a 1.`;
     el.innerHTML = txt;
   }
 
   // ---------- fixes ----------
-  function apply(fn, label) {
+  // Every change (a count fix or an edit) is one step on the undo list: { src, edit, label }.
+  function change(src, edit, label, keepSel) {
     if (!S.map) return;
-    const next = fn(S.map);
-    S.undo.push({ map: S.map, label }); if (S.undo.length > 200) S.undo.shift(); S.redo = [];
-    S.map = next; if (S.pick >= S.map.beats.length) S.pick = -1; S.sel = null;
-    save(); refresh();
+    const at = now();
+    S.undo.push({ src: S.srcMap, edit: S.edit, label }); if (S.undo.length > 200) S.undo.shift(); S.redo = [];
+    S.srcMap = src; S.edit = edit; if (!keepSel) S.sel = null; S.mode = null;
+    after(at);
   }
-  function undo() { const u = S.undo.pop(); if (!u) return; S.redo.push({ map: S.map, label: u.label }); S.map = u.map; S.sel = null; if (S.pick >= S.map.beats.length) S.pick = -1; save(); refresh(); }
-  function redo() { const r = S.redo.pop(); if (!r) return; S.undo.push({ map: S.map, label: r.label }); S.map = r.map; S.sel = null; if (S.pick >= S.map.beats.length) S.pick = -1; save(); refresh(); }
+  function after(at) {
+    const was = playing; if (was) stop(true);
+    rebuild(); save(); refresh();
+    if (was) play(Math.min(at, S.song.duration - 0.1)); else { playFrom = Math.min(playFrom, S.song.duration); draw(); }
+  }
+  const apply = (fn, label) => change(fn(S.srcMap), S.edit, label);
+  const applyEdit = (fn, label) => change(S.srcMap, fn(S.edit), label);
+  function undo() { const u = S.undo.pop(); if (!u) return; S.redo.push({ src: S.srcMap, edit: S.edit, label: u.label }); S.srcMap = u.src; S.edit = u.edit; S.sel = null; S.mode = null; after(now()); }
+  function redo() { const r = S.redo.pop(); if (!r) return; S.undo.push({ src: S.srcMap, edit: S.edit, label: r.label }); S.srcMap = r.src; S.edit = r.edit; S.sel = null; S.mode = null; after(now()); }
+  const srcBeat = i => S.srcIndex[Math.max(0, Math.min(S.srcIndex.length - 1, i))];
   const fixes = {
-    one: () => S.pick >= 0 && apply(m => Counts.setOne(m, S.pick), 'This is the 1'),
-    restart: () => S.pick >= 0 && apply(m => Counts.restartHere(m, S.pick), 'Restart the count'),
-    double: () => apply(Counts.doubleTime, 'Double time'),
-    half: () => apply(Counts.halfTime, 'Half time'),
-    steady: () => apply(m => S.sel ? Counts.steadyTempo(m, S.sel.a, Math.min(m.beats.length - 1, S.sel.b + 1)) : Counts.steadyTempo(m), 'Steady tempo'),
-    reset: () => apply(() => Counts.clone(S.detected), 'Back to the first mapping'),
+    one: () => S.pick >= 0 && apply(m => Counts.setOne(m, srcBeat(S.pick)), '"This is the 1"'),
+    restart: () => S.pick >= 0 && apply(m => Counts.restartHere(m, srcBeat(S.pick)), '"Restart the count"'),
+    double: () => apply(Counts.doubleTime, 'double time'),
+    half: () => apply(Counts.halfTime, 'half time'),
+    steady: () => apply(m => S.sel ? Counts.steadyTempo(m, srcBeat(S.sel.a), Math.min(m.beats.length - 1, srcBeat(S.sel.b) + 1)) : Counts.steadyTempo(m), 'steady tempo'),
+    reset: () => apply(() => Counts.clone(S.detected), 'back to the first mapping'),
   };
+
+  // ---------- editing ----------
+  /** The selection in edited seconds: from its first beat to the beat after it (a selection at the very start or
+   *  end takes the lead-in or the tail with it). */
+  function selRange(sel = S.sel) {
+    const B = S.map.beats;
+    return [sel.a === 0 ? 0 : B[sel.a], sel.b + 1 < B.length ? B[sel.b + 1] : S.song.duration];
+  }
+  const counts = n => `${n} count${n === 1 ? '' : 's'}`;
+  const edits = {
+    cut: () => { if (!S.sel) return; const [a, b] = selRange(); applyEdit(e => Edit.cut(e, a, b), `cut ${counts(S.sel.b - S.sel.a + 1)}`); },
+    repeat: () => {
+      if (!S.sel) return; const [a, b] = selRange(), n = S.sel.b - S.sel.a + 1, sel = { a: S.sel.b + 1, b: S.sel.b + n };
+      applyEdit(e => Edit.repeat(e, a, b), `repeat ${counts(n)}`); S.sel = sel.b < S.map.beats.length ? sel : null; refresh();
+    },
+    fade: () => { if (!S.sel) return; const [a, b] = selRange(); applyEdit(e => Edit.fadeEnding(e, a, b), 'fade-out ending'); },
+    move: () => { if (!S.sel) return; S.mode = S.mode === 'move' ? null : 'move'; refresh(); },
+    moveTo: i => {   // put the selection before beat i (i = beats.length: at the very end)
+      const [a, b] = selRange(), B = S.map.beats, t = i >= B.length ? S.song.duration : i === 0 ? 0 : B[i];
+      if (t > a + 1e-6 && t < b - 1e-6) { S.mode = null; refresh(); return; }
+      const n = S.sel.b - S.sel.a + 1, startAt = t >= b ? i - n : i;
+      applyEdit(e => Edit.move(e, a, b, t), `move ${counts(n)}`);
+      if (startAt >= 0 && startAt + n - 1 < S.map.beats.length) { S.sel = { a: startAt, b: startAt + n - 1 }; refresh(); }
+    },
+    original: () => applyEdit(() => Edit.whole(S.song.src.duration), 'back to the original song'),
+  };
+  /** Where a move would put the selection, for a click at edited time t: before the nearest 1 (or the nearest beat). */
+  function dropAt(t) {
+    const B = S.map.beats, snap = $('chkSnap').checked;
+    if (t >= S.song.duration - 0.05 || (B.length && t > B[B.length - 1] + 0.25 * (B[B.length - 1] - B[B.length - 2]))) {
+      if (!snap || S.lay.count[B.length - 1] === S.lay.P) return B.length;
+    }
+    let best = -1, bd = Infinity;
+    for (let i = 0; i <= B.length; i++) {
+      if (snap && i < B.length && S.lay.count[i] !== 1) continue;
+      const ti = i < B.length ? B[i] : S.song.duration, dd = Math.abs(ti - t);
+      if (dd < bd) { bd = dd; best = i; }
+    }
+    return best;
+  }
+  let joinIdx = -1;
+  function hearJoin() {
+    if (!S.joins.length) return;
+    const t = now(), next = S.joins.findIndex(j => j.t > t + 2.6);
+    joinIdx = next >= 0 ? next : 0;
+    const j = S.joins[joinIdx], sp = span(); S.view.start = j.t - sp / 2; viewClamp();
+    play(Math.max(0, j.t - 2.5));
+  }
+  async function saveSong() {
+    if (!S.song) return;
+    const base = S.song.name.replace(/\.[^.]+$/, ''), edited = !Edit.isWhole(S.edit, S.song.src.duration);
+    const wav = Edit.encodeWav(S.song.rendered, S.song.src.sampleRate, 24);
+    const where = await api.saveWav(`${base}${edited ? ' (edited)' : ''}.wav`, wav);
+    if (where) flash(`Saved ${where.split(/[\\/]/).pop()}`);
+  }
+  let flashTimer = 0;
+  function flash(text) { const el = $('joinInfo'); el.innerHTML = `<b>${text}</b>`; clearTimeout(flashTimer); flashTimer = setTimeout(() => { if (el.innerHTML === `<b>${text}</b>`) refresh(); }, 4000); }
 
   // ---------- drawing ----------
   const cv = $('cv'), ov = $('ov');
@@ -258,6 +369,19 @@
         g.setLineDash([4 * d, 4 * d]); g.beginPath(); g.moveTo(xi, waveTop); g.lineTo(xi, H); g.stroke(); g.setLineDash([]);
       }
     }
+    // joins: where two pieces of the song meet
+    for (const j of S.joins) {
+      const xj = x(j.t); if (xj < -20 * d || xj > W + 20 * d) continue;
+      g.strokeStyle = '#E9ECF5'; g.globalAlpha = 0.8; g.lineWidth = 1.5 * d; g.setLineDash([3 * d, 4 * d]);
+      g.beginPath(); g.moveTo(xj, waveTop); g.lineTo(xj, H); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+      g.fillStyle = '#E9ECF5'; g.beginPath(); g.moveTo(xj - 6 * d, H); g.lineTo(xj, H - 8 * d); g.lineTo(xj + 6 * d, H); g.fill();
+      g.font = `600 ${10.5 * d}px Inter, sans-serif`; g.textAlign = 'left'; g.fillText('JOIN', xj + 8 * d, H - 3 * d); g.textAlign = 'center';
+    }
+    if (S.mode === 'move' && moveHover >= 0) {
+      const xm = moveHover < B.length ? x(B[moveHover]) : x(S.song.duration);
+      g.fillStyle = '#8F89FF'; g.fillRect(xm - 2 * d, band, 4 * d, H - band);
+      g.beginPath(); g.moveTo(xm - 8 * d, band); g.lineTo(xm + 8 * d, band); g.lineTo(xm, band + 10 * d); g.fill();
+    }
     if (hover >= first && hover <= last && hover !== S.pick) { const xi = x(B[hover]); g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1.5 * d; g.beginPath(); g.arc(xi, numY - 6 * d, 14 * d, 0, Math.PI * 2); g.stroke(); }
     // playhead
     const xp = x(now()); if (xp >= 0 && xp <= W) { g.fillStyle = '#fff'; g.fillRect(xp - d, band, 2 * d, H - band); }
@@ -279,26 +403,41 @@
       let lo = 0, hi = 0; for (let k = Math.floor(px * per); k < Math.floor((px + 1) * per); k++) { if (pk.mn[k] < lo) lo = pk.mn[k]; if (pk.mx[k] > hi) hi = pk.mx[k]; }
       g.fillStyle = px / W * dur < now() ? '#8F89FF' : '#4a5470'; g.fillRect(px, mid - hi * h, 1, Math.max(1, (hi - lo) * h));
     }
+    g.fillStyle = '#E9ECF5'; for (const j of S.joins) g.fillRect(x(j.t) - d, 0, 2 * d, 6 * d);
+    if (S.edit.fadeOut) { const xf = x(S.song.duration - S.edit.fadeOut); const gr = g.createLinearGradient(xf, 0, W, 0); gr.addColorStop(0, 'rgba(14,17,25,0)'); gr.addColorStop(1, 'rgba(14,17,25,.75)'); g.fillStyle = gr; g.fillRect(xf, 0, W - xf, H - strip); }
     const xa = x(S.view.start), xb = x(S.view.start + span());
     g.strokeStyle = 'rgba(233,236,245,.8)'; g.lineWidth = 1.5 * d; g.strokeRect(xa, 1, xb - xa, H - 2); g.fillStyle = 'rgba(233,236,245,.07)'; g.fillRect(xa, 0, xb - xa, H);
     g.fillStyle = '#fff'; g.fillRect(x(now()) - d / 2, 0, d, H);
   }
 
   // ---------- mouse ----------
-  let hover = -1, drag = null;
+  let hover = -1, drag = null, moveHover = -1;
+  /** Whole counts of 8 around beats a..b (when "Whole eights" is on). */
+  function snapSel(a, b) {
+    if (!$('chkSnap').checked) return { a, b };
+    const c = S.lay.count, n = c.length;
+    while (a > 0 && c[a] !== 1) a--;
+    while (b + 1 < n && c[b + 1] !== 1) b++;
+    return { a, b };
+  }
   const timeAt = e => { const r = cv.getBoundingClientRect(); return S.view.start + (e.clientX - r.left) / r.width * span(); };
   const cellAt = t => { const B = S.map.beats; let i = Counts.nearestBeat(S.map, t); if (B[i] > t && i > 0) i--; return Math.max(0, i); };
   cv.addEventListener('mousemove', e => {
     if (!S.map) return;
+    if (S.mode === 'move') { const m = dropAt(timeAt(e)); if (m !== moveHover) { moveHover = m; draw(); } return; }
     if (drag) {
       const c = cellAt(timeAt(e));
-      if (c !== drag.cell || Math.abs(e.clientX - drag.x) > 6) { drag.moved = true; S.sel = { a: Math.min(drag.cell, c), b: Math.max(drag.cell, c) }; selInfo(); draw(); }
+      if (c !== drag.cell || Math.abs(e.clientX - drag.x) > 6) { drag.moved = true; S.sel = snapSel(Math.min(drag.cell, c), Math.max(drag.cell, c)); refresh(); }
       return;
     }
     const h = Counts.nearestBeat(S.map, timeAt(e)); if (h !== hover) { hover = h; draw(); }
   });
-  cv.addEventListener('mouseleave', () => { hover = -1; draw(); });
-  cv.addEventListener('mousedown', e => { if (!S.map || e.button !== 0) return; drag = { cell: cellAt(timeAt(e)), x: e.clientX, moved: false }; });
+  cv.addEventListener('mouseleave', () => { hover = -1; moveHover = -1; draw(); });
+  cv.addEventListener('mousedown', e => {
+    if (!S.map || e.button !== 0) return;
+    if (S.mode === 'move') { const i = dropAt(timeAt(e)); moveHover = -1; edits.moveTo(i); return; }
+    drag = { cell: cellAt(timeAt(e)), x: e.clientX, moved: false };
+  });
   window.addEventListener('mouseup', e => {
     if (!drag) return; const d = drag; drag = null;
     if (d.moved) { refresh(); return; }
@@ -330,13 +469,20 @@
   $('musicVol').oninput = e => { audio(); musicGain.gain.value = +e.target.value; };
   $('clickVol').oninput = e => { audio(); clickGain.gain.value = +e.target.value; };
   $('btnExport').onclick = exportCounts;
+  $('edCut').onclick = edits.cut; $('edMove').onclick = edits.move; $('edRepeat').onclick = edits.repeat; $('edFade').onclick = edits.fade;
+  $('edOriginal').onclick = edits.original; $('edHear').onclick = hearJoin; $('btnSave').onclick = saveSong;
+  $('chkSnap').onchange = () => { if (S.sel && S.map) S.sel = snapSel(S.sel.a, S.sel.b); refresh(); };
   async function exportCounts() { if (!S.map) return; await api.saveText(S.song.name.replace(/\.[^.]+$/, '') + ' counts.txt', Counts.asText(S.map, S.song.name)); }
   document.addEventListener('keydown', e => {
     if (e.target.matches('input[type=text],textarea')) return;
     if (e.code === 'Space') { e.preventDefault(); $('btnPlay').click(); }
     else if (e.key === 'Home') { $('btnHome').click(); }
     else if (e.key === '1' && !e.ctrlKey && !e.metaKey) fixes.one();
-    else if (e.key === 'Escape') { S.sel = null; selInfo(); draw(); }
+    else if (e.key === 'Escape') { if (S.mode) S.mode = null; else S.sel = null; refresh(); }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel) { e.preventDefault(); edits.cut(); }
+    else if ((e.key === 'd' || e.key === 'D') && (e.ctrlKey || e.metaKey) && S.sel) { e.preventDefault(); edits.repeat(); }
+    else if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey && S.sel) edits.move();
+    else if ((e.key === 'j' || e.key === 'J') && !e.ctrlKey && !e.metaKey) hearJoin();
     else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && S.map) {
       e.preventDefault();
       const dir = e.key === 'ArrowRight' ? 1 : -1, step = e.shiftKey ? S.lay.P : 1;
@@ -346,9 +492,10 @@
     }
   });
   api.onMenu(cmd => ({
-    open: pickFile, 'export-counts': exportCounts, undo, redo,
+    open: pickFile, 'export-counts': exportCounts, 'save-song': saveSong, undo, redo,
+    cut: edits.cut, move: edits.move, repeat: edits.repeat, 'fade-out': edits.fade, original: edits.original, 'hear-join': hearJoin,
     'set-one': fixes.one, 'restart-here': fixes.restart, double: fixes.double, half: fixes.half, steady: fixes.steady,
-    reanalyse: async () => { if (!S.song) return; stop(); await analyse(); S.undo = []; S.redo = []; showEditor(); },
+    reanalyse: async () => { if (!S.song) return; stop(); await analyse(); S.undo = []; S.redo = []; rebuild(); showEditor(); },
     'zoom-in': () => zoom(-1), 'zoom-out': () => zoom(1),
   }[cmd] || (() => {}))());
   api.onOpenFile(open);
@@ -357,5 +504,5 @@
   window.addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
   window.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) open(api.fileFromDrop(f)); });
   window.addEventListener('resize', draw);
-  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
+  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.hearJoin = hearJoin; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
 })();

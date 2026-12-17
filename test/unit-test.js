@@ -5,6 +5,7 @@ const fs = require('fs'), path = require('path'), assert = require('assert');
 const R = path.join(__dirname, '..');
 const BC = require(path.join(R, 'app', 'js', 'beatcore.js'));
 const Counts = require(path.join(R, 'app', 'js', 'counts.js'));
+const Edit = require(path.join(R, 'app', 'js', 'edit.js'));
 const { analyse } = require(path.join(R, 'analyser.js'));
 let pass = 0, fail = 0;
 async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name); } catch (e) { fail++; console.log('FAIL', name, '\n     ', e.message); } }
@@ -88,6 +89,59 @@ const refDir = path.join(R, 'test', 'ref');
   });
   await t('counts as text lists every eight', () => {
     const txt = Counts.asText(base(), 'Song.mp3'); assert(/Eight 1\t0:02.00/.test(txt), txt.slice(0, 200)); assert(/120 BPM/.test(txt));
+  });
+
+  // ---------- editing ----------
+  const counted = (m) => { const lay = Counts.layout(m); return Array.from(lay.count); };
+  const evenly = (b, lo = 0) => { for (let i = Math.max(1, lo); i < b.length; i++) assert(Math.abs(b[i] - b[i - 1] - 0.5) < 1e-9, `beat ${i}: ${b[i] - b[i - 1]}`); };
+  const runOk = (c, from) => { for (let i = from + 1; i < c.length; i++) assert.strictEqual(c[i], c[i - 1] % 8 + 1, `count ${i}: ${c[i - 1]} then ${c[i]}`); };
+  await t('edit: cutting a whole eight keeps the counts and the beat even', () => {
+    const e = Edit.cut(Edit.whole(34), 6, 10);
+    assert.deepStrictEqual(e.segs, [{ t0: 0, t1: 6 }, { t0: 10, t1: 34 }]);
+    const d = Edit.deriveMap(base(), e, 34);
+    assert.strictEqual(d.map.beats.length, 56); evenly(d.map.beats); runOk(counted(d.map), 2);
+    assert.strictEqual(d.joins.length, 1); assert.strictEqual(d.joins[0].t, 6); assert.strictEqual(d.srcIndex[10], 18);
+    assert.strictEqual(Counts.layout(d.map).phrase[10], 1);
+  });
+  await t('edit: moving, repeating, and cutting back to the original', () => {
+    let e = Edit.move(Edit.whole(34), 2, 6, 14);
+    assert.deepStrictEqual(e.segs, [{ t0: 0, t1: 2 }, { t0: 6, t1: 14 }, { t0: 2, t1: 6 }, { t0: 14, t1: 34 }]);
+    let d = Edit.deriveMap(base(), e, 34); assert.strictEqual(d.map.beats.length, 64); evenly(d.map.beats); runOk(counted(d.map), 2);
+    assert.strictEqual(d.joins.length, 3);
+    e = Edit.move(e, 10, 14, 2); assert.deepStrictEqual(e.segs, [{ t0: 0, t1: 34 }], 'moved back = one piece again');
+    e = Edit.repeat(Edit.whole(34), 2, 6); assert.strictEqual(Edit.length(e), 38);
+    d = Edit.deriveMap(base(), e, 34); assert.strictEqual(d.map.beats.length, 72); evenly(d.map.beats); runOk(counted(d.map), 2);
+    assert.strictEqual(Counts.layout(d.map).phrase[d.map.beats.length - 1], 8);
+    e = Edit.fadeEnding(Edit.whole(34), 10, 14); assert.strictEqual(Edit.length(e), 14); assert.strictEqual(e.fadeOut, 4);
+    assert(Math.abs(Edit.toSource(Edit.cut(Edit.whole(34), 6, 10), 7) - 11) < 1e-9);
+  });
+  await t('edit: a count fix still works after an edit (the map is re-derived from the song)', () => {
+    const e = Edit.cut(Edit.whole(34), 6, 10), d = Edit.deriveMap(base(), e, 34);
+    const fixed = Counts.setOne(base(), d.srcIndex[12]), d2 = Edit.deriveMap(fixed, e, 34);
+    assert.strictEqual(Counts.layout(d2.map).count[12], 1);
+  });
+  await t('render: drum hits stay evenly spaced across every join, nothing doubled or lost', () => {
+    const sr = 44100, dur = 34, n = sr * dur, L = new Float32Array(n), Rr = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const t = i / sr, sec = Math.floor((t - 2) / 4); L[i] = Rr[i] = 0.1 * Math.sin(2 * Math.PI * (220 + 30 * sec) * t); }
+    let seed = 1; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5);
+    for (let b = 0; b < 64; b++) { const s0 = Math.round((1 + b * 0.5) * sr); for (let i = 0; i < 0.04 * sr; i++) { const v = 0.8 * rnd() * Math.exp(-i / (0.006 * sr)); L[s0 + i] += v; Rr[s0 + i] += v; } }
+    let e = Edit.cut(Edit.whole(dur), 6, 10); e = Edit.move(e, 2, 6, 14); e = Edit.repeat(e, 14, 18);
+    const out = Edit.render([L, Rr], sr, e, 0.5);
+    assert.strictEqual(out.channels[0].length, Math.round(Edit.length(e) * sr)); assert.strictEqual(out.joins.length, Edit.deriveMap(base(), e, dur).joins.length);
+    assert(out.joins.every(j => j.attack), JSON.stringify(out.joins));
+    const hits = [], x = out.channels[0];
+    for (let i = 1; i < x.length; i++) if (Math.abs(x[i]) > 0.25 && (!hits.length || i - hits[hits.length - 1] > 0.2 * sr)) hits.push(i);
+    assert.strictEqual(hits.length, 64 - 8 + 8, 'hits ' + hits.length);
+    let worst = 0; for (let i = 1; i < hits.length; i++) worst = Math.max(worst, Math.abs((hits[i] - hits[i - 1]) / sr - 0.5));
+    assert(worst < 0.001, 'beat spacing off by ' + (worst * 1000).toFixed(2) + ' ms');
+    // no click at a join: between the hits the waveform moves no faster than the pad itself
+    for (const j of out.joins) { const a = Math.round((j.t - 0.2) * sr), b = Math.round((j.t - 0.004) * sr); let md = 0; for (let i = a + 1; i < b; i++) md = Math.max(md, Math.abs(x[i] - x[i - 1])); assert(md < 0.01, 'jump ' + md + ' before join ' + j.t); }
+  });
+  await t('render: a WAV file of the edit', () => {
+    const ch = [new Float32Array([0, 0.5, -0.5, 1]), new Float32Array([0, -1, 0.25, 0])];
+    const w = Buffer.from(Edit.encodeWav(ch, 48000));
+    assert.strictEqual(w.length, 44 + 4 * 2 * 3); assert.strictEqual(w.readUInt32LE(24), 48000); assert.strictEqual(w.readUInt16LE(34), 24);
+    assert.strictEqual(w.readIntLE(44 + 3, 3), 0); assert.strictEqual(w.readIntLE(44 + 6, 3), 4194304); assert.strictEqual(w.readIntLE(44 + 9, 3), -8388607);
   });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

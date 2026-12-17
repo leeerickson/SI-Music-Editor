@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('sme', {
   cachePut: (hash, data) => ipcRenderer.invoke('cache:put', hash, data),
   analyse: (samples, opts) => ipcRenderer.invoke('analyse', samples, opts),
   saveText: (name, text) => ipcRenderer.invoke('save:text', name, text),
+  saveWav: (name, bytes) => ipcRenderer.invoke('save:wav', name, bytes),
   info: () => ipcRenderer.invoke('app:info'),
   onMenu: fn => on('menu', fn),
   onOpenFile: fn => on('open-file', fn),

@@ -28,13 +28,22 @@ function buildMenu() {
     ...(isMac ? [{ role: 'appMenu' }] : []),
     { label: 'File', submenu: [
       { label: 'Open Song…', accelerator: 'CmdOrCtrl+O', click: () => send('menu', 'open') },
+      { label: 'Save Edited Song…', accelerator: 'CmdOrCtrl+S', click: () => send('menu', 'save-song') },
       { label: 'Save Counts As Text…', accelerator: 'CmdOrCtrl+Shift+E', click: () => send('menu', 'export-counts') },
       { type: 'separator' }, isMac ? { role: 'close' } : { role: 'quit' },
     ] },
     { label: 'Edit', submenu: [
       { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: () => send('menu', 'undo') },
       { label: 'Redo', accelerator: isMac ? 'Cmd+Shift+Z' : 'Ctrl+Y', click: () => send('menu', 'redo') },
-      { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
+      { type: 'separator' },
+      // the song edits; the keys are handled in the window (shown here so they can be found)
+      { label: 'Cut the Selection', accelerator: 'Delete', registerAccelerator: false, click: () => send('menu', 'cut') },
+      { label: 'Move the Selection…', accelerator: 'M', registerAccelerator: false, click: () => send('menu', 'move') },
+      { label: 'Repeat the Selection', accelerator: 'CmdOrCtrl+D', registerAccelerator: false, click: () => send('menu', 'repeat') },
+      { label: 'Fade Out over the Selection', click: () => send('menu', 'fade-out') },
+      { label: 'Hear the Next Join', accelerator: 'J', registerAccelerator: false, click: () => send('menu', 'hear-join') },
+      { label: 'Back to the Original Song', click: () => send('menu', 'original') },
+      { type: 'separator' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
     ] },
     { label: 'Counts', submenu: [
       { label: 'Make the Selected Beat the 1', accelerator: '1', registerAccelerator: false, click: () => send('menu', 'set-one') },
@@ -112,6 +121,12 @@ ipcMain.handle('save:text', async (_e, suggested, text) => {
   const r = await dialog.showSaveDialog(win, { title: 'Save counts', defaultPath: suggested, filters: [{ name: 'Text', extensions: ['txt'] }] });
   if (r.canceled || !r.filePath) return null;
   await fs.promises.writeFile(r.filePath, text);
+  return r.filePath;
+});
+ipcMain.handle('save:wav', async (_e, suggested, bytes) => {
+  const r = await dialog.showSaveDialog(win, { title: 'Save the edited song', defaultPath: suggested, filters: [{ name: 'WAV audio', extensions: ['wav'] }] });
+  if (r.canceled || !r.filePath) return null;
+  await fs.promises.writeFile(r.filePath, Buffer.from(bytes));
   return r.filePath;
 });
 ipcMain.handle('app:info', () => ({ version: pkg.version, build: buildInfo(), platform: process.platform }));

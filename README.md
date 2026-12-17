@@ -4,15 +4,17 @@ A music editor for dance teachers. Open a song, see it in counts of 8, highlight
 
 Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Workbook, SI Class Player, SI Storage, SI Screensaver).
 
-## What works now (0.1)
+## What works now (0.2)
 
 - **Beat mapping** with [Beat This!](https://github.com/CPJKU/beat_this) (ISMIR 2024, MIT licence), run inside the app with onnxruntime-web; no internet needed. A simpler onset-based beat finder takes over if the model can't run.
 - **Counts of 8** drawn on the waveform, each 8 in its own colour, the 1s as tall lines. 3/4 songs are counted in 6s. A short bar restarts the count at the next bar.
 - **Count-along click** while playing (higher click on the 1 and the 5).
 - **One-click fixes:** This is the 1, Restart the count here, Double time, Half time, Steady tempo, Undo/Redo, Back to the first mapping. Fixes are remembered per song.
 - **Counts as text** (File, Save Counts As Text).
+- **Cut, Move, Repeat and Fade out** whole 8-counts (or any counts, with "Whole eights" off). The original file is never changed: an edit is a list of pieces of the song. At each join both pieces are lined up on the beat, cut just before the drum hit, crossfaded (12 ms over a hit, 50 ms for soft music) and gently level matched, so the beat and the counts carry on evenly. Join markers, "Hear the next join" (J), undo for every edit, and the edit is remembered per song.
+- **Save edited song** as a 24-bit WAV at the song's own sample rate (Ctrl S).
 
-Next: cut / move / repeat 8-counts with beat-aligned crossfades, key and tempo checks at joins, then Audio Fixer and Mid Verb, WAV/MP3 export, and finding a song to buy from a Spotify link.
+Next: key and tempo checks at joins with "Try another spot", MP3 export, finding a song to buy from a Spotify link, then Audio Fixer and Mid Verb.
 
 ## Development
 
@@ -24,7 +26,7 @@ npm test                          # Linux: xvfb-run -a npm test
 ```
 
 - `analyser.js` runs in an Electron utility process: log-mel spectrogram (`app/js/beatcore.js`, matches Beat This! to 0.0001), the model in 1500-frame chunks, a dynamic-programming beat tracker, bar and phrase finding.
-- `app/js/counts.js` holds the counts-of-8 logic and the fixes (pure functions, unit-tested).
+- `app/js/counts.js` holds the counts-of-8 logic and the fixes, `app/js/edit.js` the edits, the joins and the WAV writer (pure functions, unit-tested).
 - The ONNX model is made from the official checkpoint by `.github/workflows/model.yml` (`tools/export_beat_this.py`), which also writes the reference data the tests compare against.
 - `npm run vendor` rebuilds `app/vendor` (onnxruntime-web). `npm run icons` redraws the icon from `tools/icon.svg`.
 

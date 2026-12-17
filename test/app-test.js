@@ -74,6 +74,77 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.click('#fxSteady'); await w.click('#fxReset');
     assert.strictEqual(await w.evaluate(() => window.SME.lay.count[0]), 1);
   });
+  const xOf = async tt => { const box = await w.locator('#cv').boundingBox(); const px = await w.evaluate(tt => { const S = window.SME, r = document.getElementById('cv').getBoundingClientRect(), t = Counts.tempo(S.map), per = 60 / t.bpm; const sp = Math.min(S.song.duration, [1, 2, 4, 8, 16][S.view.zoom] * S.lay.P * per + per * 0.5); return (tt - S.view.start) / sp * r.width; }, tt); return { x: box.x + px, y: box.y + box.height * 0.6 }; };
+  const runOn = c => { for (let i = 1; i < c.length; i++) if (c[i] !== c[i - 1] % 8 + 1) return `count ${i}: ${c[i - 1]} then ${c[i]}`; return ''; };
+  const state = () => w.evaluate(() => { const S = window.SME; return { dur: S.song.duration, n: S.map.beats.length, joins: S.joins.length, segs: S.edit.segs.length, c: Array.from(S.lay.count), sel: S.sel, gaps: S.map.beats.slice(1).map((b, i) => b - S.map.beats[i]) }; });
+  const even = st => { const g = st.gaps.slice(2, -2), med = g.slice().sort((a, b) => a - b)[g.length >> 1]; return Math.max(...g.map(v => Math.abs(v - med))); };
+  let orig;
+  await t('dragging inside an eight selects the whole eight', async () => {
+    await w.evaluate(() => { const S = window.SME; S.view.zoom = 2; S.view.start = 0; S.refresh(); });
+    orig = await state();
+    const B = await w.evaluate(() => window.SME.map.beats);
+    const p1 = await xOf((B[10] + B[11]) / 2), p2 = await xOf((B[12] + B[13]) / 2);
+    await w.mouse.move(p1.x, p1.y); await w.mouse.down(); await w.mouse.move(p2.x, p2.y, { steps: 6 }); await w.mouse.up();
+    assert.deepStrictEqual((await state()).sel, { a: 8, b: 15 });
+    assert.strictEqual(await w.locator('#edCut').isDisabled(), false);
+    await shot(w, '06-eight-selected');
+  });
+  await t('Delete cuts the eight: one join, the counts and the beat carry on evenly; undo puts it back', async () => {
+    await w.keyboard.press('Delete');
+    const st = await state(), per = 60 / 124;
+    assert(Math.abs(orig.dur - st.dur - 8 * per) < 0.03, `length ${orig.dur} -> ${st.dur}`);
+    assert.strictEqual(st.n, orig.n - 8); assert.strictEqual(st.joins, 1); assert.strictEqual(runOn(st.c), '');
+    assert(even(st) < 0.03, 'beats uneven by ' + even(st));
+    assert(/1 join/.test(await w.locator('#joinInfo').innerText()));
+    await shot(w, '07-cut');
+    await w.click('#btnUndo');
+    const u = await state(); assert(Math.abs(u.dur - orig.dur) < 1e-6); assert.strictEqual(u.joins, 0);
+    await w.click('#btnRedo'); assert.strictEqual((await state()).joins, 1);
+    await w.click('#btnUndo');
+  });
+  await t('Ctrl D repeats an eight right after itself', async () => {
+    await w.evaluate(() => { const S = window.SME; S.sel = { a: 16, b: 23 }; S.refresh(); });
+    await w.keyboard.press('Control+d');
+    const st = await state();
+    assert.strictEqual(st.n, orig.n + 8); assert.strictEqual(st.joins, 1); assert.strictEqual(runOn(st.c), '');
+    assert.deepStrictEqual(st.sel, { a: 24, b: 31 }, 'the copy is selected');
+    assert(even(st) < 0.03, 'beats uneven by ' + even(st));
+    await w.click('#btnUndo');
+  });
+  await t('Move: pick the eight, click the 1 where it goes', async () => {
+    await w.evaluate(() => { const S = window.SME; S.sel = { a: 0, b: 7 }; S.view.zoom = 3; S.view.start = 0; S.refresh(); });
+    await w.click('#edMove');
+    assert(/Click where it goes/.test(await w.locator('#selInfo').innerText()));
+    const B = await w.evaluate(() => window.SME.map.beats);
+    const p = await xOf(B[24] + 0.08); await w.mouse.move(p.x, p.y); await shot(w, '08-moving');
+    await w.mouse.click(p.x, p.y);
+    const st = await state();
+    assert.strictEqual(st.n, orig.n); assert(Math.abs(st.dur - orig.dur) < 0.002, st.dur); assert.strictEqual(runOn(st.c), '');
+    assert.deepStrictEqual(st.sel, { a: 16, b: 23 }, 'the moved eight stays selected');
+    const segs = await w.evaluate(() => window.SME.edit.segs.map(s => s.t0.toFixed(3) + '-' + s.t1.toFixed(3)));
+    assert.strictEqual(segs.length, 3, segs.join(' '));
+    await shot(w, '09-moved');
+    await w.click('#edOriginal');
+    assert.strictEqual((await state()).segs, 1);
+  });
+  await t('fade-out ending and saving the edited song as WAV', async () => {
+    await w.evaluate(() => { const S = window.SME; S.sel = { a: 8, b: 15 }; S.refresh(); });
+    await w.click('#edCut');
+    await w.evaluate(() => { const S = window.SME; S.sel = { a: 40, b: 47 }; S.refresh(); });
+    await w.click('#edFade');
+    const st = await state(), out = path.join(userData, 'saved.wav');
+    assert.strictEqual(st.n, 48);
+    await app.evaluate(({ dialog }, out) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: out }); }, out);
+    await w.evaluate(() => window.SME.saveSong());
+    for (let i = 0; i < 50 && !fs.existsSync(out); i++) await w.waitForTimeout(100);
+    await w.waitForTimeout(300);
+    const b = fs.readFileSync(out), sr = b.readUInt32LE(24), bits = b.readUInt16LE(34), ch = b.readUInt16LE(22), frames = (b.length - 44) / (ch * bits / 8);
+    assert.strictEqual(sr, 22050, 'saved at the song\'s own rate'); assert.strictEqual(bits, 24);
+    assert(Math.abs(frames / sr - st.dur) < 0.001, `${frames / sr} s vs ${st.dur}`);
+    let tail = 0; for (let i = b.length - 3 * ch * 200; i < b.length; i += 3) tail = Math.max(tail, Math.abs(b.readIntLE(i, 3)));
+    assert(tail < 2000, 'ends faded out: ' + tail);
+    await shot(w, '10-edited');
+  });
   await app.close();
   await t('reopening the song uses the saved mapping (no wait)', async () => {
     app = await launch(); w = await app.firstWindow(); await w.waitForSelector('#drop');
@@ -81,6 +152,8 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.evaluate(f => window.SME.open(f), song);
     await w.waitForFunction(() => window.SME.map && !document.getElementById('editor').hidden, null, { timeout: 30000 });
     assert(Date.now() - t0 < 4000, 'took ' + (Date.now() - t0) + ' ms');
+    assert.strictEqual(await w.evaluate(() => window.SME.edit.segs.length), 2, 'the edit was kept');
+    assert.strictEqual(await w.evaluate(() => window.SME.edit.fadeOut > 0), true);
     await app.close();
   });
   await t('no page errors', () => assert.deepStrictEqual(errors, []));
