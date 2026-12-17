@@ -1,0 +1,1871 @@
+=========== fingerprinter_configuration.h
+// Copyright (C) 2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#ifndef CHROMAPRINT_FINGERPRINTER_CONFIGURATION_H_
+#define CHROMAPRINT_FINGERPRINTER_CONFIGURATION_H_
+
+#include <algorithm>
+#include "classifier.h"
+#include "chromaprint.h"
+
+namespace chromaprint {
+
+static const int DEFAULT_SAMPLE_RATE = 11025;
+
+class FingerprinterConfiguration
+{
+public:	
+
+	FingerprinterConfiguration()
+		: m_num_classifiers(0), m_classifiers(0), m_remove_silence(false), m_silence_threshold(0), m_frame_size(0), m_frame_overlap(0)
+	{
+	}
+
+	int num_filter_coefficients() const
+	{
+		return m_num_filter_coefficients;
+	}
+
+	const double *filter_coefficients() const
+	{
+		return m_filter_coefficients;
+	}
+
+	void set_filter_coefficients(const double *filter_coefficients, int size)
+	{
+		m_filter_coefficients = filter_coefficients;
+		m_num_filter_coefficients = size;
+	}
+
+	int num_classifiers() const
+	{
+		return m_num_classifiers;
+	}
+
+	const Classifier *classifiers() const
+	{
+		return m_classifiers;
+	}
+
+	int max_filter_width() const {
+		return m_max_filter_width;
+	}
+
+	void set_classifiers(const Classifier *classifiers, int size)
+	{
+		m_classifiers = classifiers;
+		m_num_classifiers = size;
+		m_max_filter_width = 0;
+		for (int i = 0; i < size; i++) {
+			m_max_filter_width = std::max(m_max_filter_width, classifiers[i].filter().width());
+		}
+	}
+
+	bool interpolate() const 
+	{
+		return m_interpolate;
+	}
+
+	void set_interpolate(bool value)
+	{
+		m_interpolate = value;
+	}
+
+	bool remove_silence() const 
+	{
+		return m_remove_silence;
+	}
+
+	void set_remove_silence(bool value)
+	{
+		m_remove_silence = value;
+	}
+
+	int silence_threshold() const
+	{
+		return m_silence_threshold;
+	}
+
+	void set_silence_threshold(int value)
+	{
+		m_silence_threshold = value;
+	}
+
+	int frame_size() const
+	{
+		return m_frame_size;
+	}
+
+	void set_frame_size(int value)
+	{
+		m_frame_size = value;
+	}
+
+	int frame_overlap() const
+	{
+		return m_frame_overlap;
+	}
+
+	void set_frame_overlap(int value)
+	{
+		m_frame_overlap = value;
+	}
+
+	int sample_rate() const {
+		return DEFAULT_SAMPLE_RATE;
+	}
+
+	int item_duration() const {
+		return m_frame_size - m_frame_overlap;
+	}
+
+	double item_duration_in_seconds() const {
+		return item_duration() * 1.0 / sample_rate();
+	}
+
+	int delay() const {
+		return ((m_num_filter_coefficients - 1) + (m_max_filter_width - 1)) * item_duration() + m_frame_overlap;
+	}
+
+	double delay_in_seconds() const {
+		return delay() * 1.0 / sample_rate();
+	}
+
+private:
+	int m_num_classifiers;
+	int m_max_filter_width;
+	const Classifier *m_classifiers;
+	int m_num_filter_coefficients;
+	const double *m_filter_coefficients;
+	bool m_interpolate;
+	bool m_remove_silence;
+	int m_silence_threshold;
+	int m_frame_size;
+	int m_frame_overlap;
+};
+
+// Used for http://oxygene.sk/lukas/2010/07/introducing-chromaprint/
+// Trained on a randomly selected test data
+class FingerprinterConfigurationTest1 : public FingerprinterConfiguration
+{
+public:
+	FingerprinterConfigurationTest1();
+};
+
+// Trained on 60k pairs based on eMusic samples (mp3)
+class FingerprinterConfigurationTest2 : public FingerprinterConfiguration
+{
+public:
+	FingerprinterConfigurationTest2();
+};
+
+// Trained on 60k pairs based on eMusic samples with interpolation enabled (mp3)
+class FingerprinterConfigurationTest3 : public FingerprinterConfiguration
+{
+public:
+	FingerprinterConfigurationTest3();
+};
+
+// Same as v2, but trims leading silence
+class FingerprinterConfigurationTest4 : public FingerprinterConfigurationTest2
+{
+public:
+	FingerprinterConfigurationTest4();
+};
+
+// Same as v2, but with 2x more precise sampling
+class FingerprinterConfigurationTest5 : public FingerprinterConfigurationTest2
+{
+public:
+	FingerprinterConfigurationTest5();
+};
+
+inline FingerprinterConfiguration *CreateFingerprinterConfiguration(int algorithm)
+{
+	switch (algorithm) {
+	case CHROMAPRINT_ALGORITHM_TEST1:
+		return new FingerprinterConfigurationTest1();
+	case CHROMAPRINT_ALGORITHM_TEST2:
+		return new FingerprinterConfigurationTest2();
+	case CHROMAPRINT_ALGORITHM_TEST3:
+		return new FingerprinterConfigurationTest3();
+	case CHROMAPRINT_ALGORITHM_TEST4:
+		return new FingerprinterConfigurationTest4();
+	case CHROMAPRINT_ALGORITHM_TEST5:
+		return new FingerprinterConfigurationTest5();
+	}
+	return 0;
+}
+
+}; // namespace chromaprint
+
+#endif
+=========== fingerprinter_configuration.cpp
+// Copyright (C) 2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#include "fingerprinter_configuration.h"
+#include "utils.h"
+
+using namespace chromaprint;
+
+static const int kDefaultFrameSize = 4096;
+static const int kDefaultFrameOverlap = kDefaultFrameSize - kDefaultFrameSize / 3;
+
+static const int kChromaFilterSize = 5;
+static const double kChromaFilterCoefficients[] = { 0.25, 0.75, 1.0, 0.75, 0.25 };
+
+static const Classifier kClassifiersTest1[16] = {
+	Classifier(Filter(0, 0, 3, 15), Quantizer(2.10543, 2.45354, 2.69414)),
+	Classifier(Filter(1, 0, 4, 14), Quantizer(-0.345922, 0.0463746, 0.446251)),
+	Classifier(Filter(1, 4, 4, 11), Quantizer(-0.392132, 0.0291077, 0.443391)),
+	Classifier(Filter(3, 0, 4, 14), Quantizer(-0.192851, 0.00583535, 0.204053)),
+	Classifier(Filter(2, 8, 2, 4), Quantizer(-0.0771619, -0.00991999, 0.0575406)),
+	Classifier(Filter(5, 6, 2, 15), Quantizer(-0.710437, -0.518954, -0.330402)),
+	Classifier(Filter(1, 9, 2, 16), Quantizer(-0.353724, -0.0189719, 0.289768)),
+	Classifier(Filter(3, 4, 2, 10), Quantizer(-0.128418, -0.0285697, 0.0591791)),
+	Classifier(Filter(3, 9, 2, 16), Quantizer(-0.139052, -0.0228468, 0.0879723)),
+	Classifier(Filter(2, 1, 3, 6), Quantizer(-0.133562, 0.00669205, 0.155012)),
+	Classifier(Filter(3, 3, 6, 2), Quantizer(-0.0267, 0.00804829, 0.0459773)),
+	Classifier(Filter(2, 8, 1, 10), Quantizer(-0.0972417, 0.0152227, 0.129003)),
+	Classifier(Filter(3, 4, 4, 14), Quantizer(-0.141434, 0.00374515, 0.149935)),
+	Classifier(Filter(5, 4, 2, 15), Quantizer(-0.64035, -0.466999, -0.285493)),
+	Classifier(Filter(5, 9, 2, 3), Quantizer(-0.322792, -0.254258, -0.174278)),
+	Classifier(Filter(2, 1, 8, 4), Quantizer(-0.0741375, -0.00590933, 0.0600357))
+};
+
+FingerprinterConfigurationTest1::FingerprinterConfigurationTest1()
+{
+	set_classifiers(kClassifiersTest1, 16);
+	set_filter_coefficients(kChromaFilterCoefficients, kChromaFilterSize);
+	set_interpolate(false);
+	set_frame_size(kDefaultFrameSize);
+	set_frame_overlap(kDefaultFrameOverlap);
+}
+
+static const Classifier kClassifiersTest2[16] = {
+	Classifier(Filter(0, 4, 3, 15), Quantizer(1.98215, 2.35817, 2.63523)),
+	Classifier(Filter(4, 4, 6, 15), Quantizer(-1.03809, -0.651211, -0.282167)),
+	Classifier(Filter(1, 0, 4, 16), Quantizer(-0.298702, 0.119262, 0.558497)),
+	Classifier(Filter(3, 8, 2, 12), Quantizer(-0.105439, 0.0153946, 0.135898)),
+	Classifier(Filter(3, 4, 4, 8), Quantizer(-0.142891, 0.0258736, 0.200632)),
+	Classifier(Filter(4, 0, 3, 5), Quantizer(-0.826319, -0.590612, -0.368214)),
+	Classifier(Filter(1, 2, 2, 9), Quantizer(-0.557409, -0.233035, 0.0534525)),
+	Classifier(Filter(2, 7, 3, 4), Quantizer(-0.0646826, 0.00620476, 0.0784847)),
+	Classifier(Filter(2, 6, 2, 16), Quantizer(-0.192387, -0.029699, 0.215855)),
+	Classifier(Filter(2, 1, 3, 2), Quantizer(-0.0397818, -0.00568076, 0.0292026)),
+	Classifier(Filter(5, 10, 1, 15), Quantizer(-0.53823, -0.369934, -0.190235)),
+	Classifier(Filter(3, 6, 2, 10), Quantizer(-0.124877, 0.0296483, 0.139239)),
+	Classifier(Filter(2, 1, 1, 14), Quantizer(-0.101475, 0.0225617, 0.231971)),
+	Classifier(Filter(3, 5, 6, 4), Quantizer(-0.0799915, -0.00729616, 0.063262)),
+	Classifier(Filter(1, 9, 2, 12), Quantizer(-0.272556, 0.019424, 0.302559)),
+	Classifier(Filter(3, 4, 2, 14), Quantizer(-0.164292, -0.0321188, 0.0846339)),
+};
+
+FingerprinterConfigurationTest2::FingerprinterConfigurationTest2()
+{
+	set_classifiers(kClassifiersTest2, 16);
+	set_filter_coefficients(kChromaFilterCoefficients, kChromaFilterSize);
+	set_interpolate(false);
+	set_frame_size(kDefaultFrameSize);
+	set_frame_overlap(kDefaultFrameOverlap);
+}
+
+static const Classifier kClassifiersTest3[16] = {
+	Classifier(Filter(0, 4, 3, 15), Quantizer(1.98215, 2.35817, 2.63523)),
+	Classifier(Filter(4, 4, 6, 15), Quantizer(-1.03809, -0.651211, -0.282167)),
+	Classifier(Filter(1, 0, 4, 16), Quantizer(-0.298702, 0.119262, 0.558497)),
+	Classifier(Filter(3, 8, 2, 12), Quantizer(-0.105439, 0.0153946, 0.135898)),
+	Classifier(Filter(3, 4, 4, 8), Quantizer(-0.142891, 0.0258736, 0.200632)),
+	Classifier(Filter(4, 0, 3, 5), Quantizer(-0.826319, -0.590612, -0.368214)),
+	Classifier(Filter(1, 2, 2, 9), Quantizer(-0.557409, -0.233035, 0.0534525)),
+	Classifier(Filter(2, 7, 3, 4), Quantizer(-0.0646826, 0.00620476, 0.0784847)),
+	Classifier(Filter(2, 6, 2, 16), Quantizer(-0.192387, -0.029699, 0.215855)),
+	Classifier(Filter(2, 1, 3, 2), Quantizer(-0.0397818, -0.00568076, 0.0292026)),
+	Classifier(Filter(5, 10, 1, 15), Quantizer(-0.53823, -0.369934, -0.190235)),
+	Classifier(Filter(3, 6, 2, 10), Quantizer(-0.124877, 0.0296483, 0.139239)),
+	Classifier(Filter(2, 1, 1, 14), Quantizer(-0.101475, 0.0225617, 0.231971)),
+	Classifier(Filter(3, 5, 6, 4), Quantizer(-0.0799915, -0.00729616, 0.063262)),
+	Classifier(Filter(1, 9, 2, 12), Quantizer(-0.272556, 0.019424, 0.302559)),
+	Classifier(Filter(3, 4, 2, 14), Quantizer(-0.164292, -0.0321188, 0.0846339)),
+};
+
+FingerprinterConfigurationTest3::FingerprinterConfigurationTest3()
+{
+	set_classifiers(kClassifiersTest3, 16);
+	set_filter_coefficients(kChromaFilterCoefficients, kChromaFilterSize);
+	set_interpolate(true);
+	set_frame_size(kDefaultFrameSize);
+}
+
+FingerprinterConfigurationTest4::FingerprinterConfigurationTest4()
+{
+	set_remove_silence(true);
+	set_silence_threshold(50);
+}
+
+FingerprinterConfigurationTest5::FingerprinterConfigurationTest5()
+{
+	set_frame_size(kDefaultFrameSize / 2);
+	set_frame_overlap(kDefaultFrameSize / 2 - kDefaultFrameSize / 4);
+}
+
+=========== classifier.h
+// Copyright (C) 2010-2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#ifndef CHROMAPRINT_CLASSIFIER_H_
+#define CHROMAPRINT_CLASSIFIER_H_
+
+#include <ostream>
+#include "quantizer.h"
+#include "filter.h"
+
+namespace chromaprint {
+
+class Classifier
+{
+public:
+	Classifier(const Filter &filter = Filter(), const Quantizer &quantizer = Quantizer())
+		: m_filter(filter), m_quantizer(quantizer) { }
+
+	template <typename IntegralImage>
+	int Classify(const IntegralImage &image, size_t offset) const {
+		double value = m_filter.Apply(image, offset);
+		return m_quantizer.Quantize(value);
+	}
+
+	const Filter &filter() const { return m_filter; }
+	const Quantizer &quantizer() const { return m_quantizer; }
+
+private:
+	Filter m_filter;
+	Quantizer m_quantizer;
+};
+
+inline std::ostream &operator<<(std::ostream &stream, const Classifier &q) {
+	stream << "Classifier(" << q.filter() << ", " << q.quantizer() << ")";
+	return stream;
+}
+
+}; // namespace chromaprint
+
+#endif
+=========== filter.h
+// Copyright (C) 2010-2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#ifndef CHROMAPRINT_FILTER_H_
+#define CHROMAPRINT_FILTER_H_
+
+#include <ostream>
+#include "filter_utils.h"
+
+namespace chromaprint {
+
+class Filter {
+public:
+	Filter(int type = 0, int y = 0, int height = 0, int width = 0)
+		: m_type(type), m_y(y), m_height(height), m_width(width) { }
+
+	template <typename IntegralImage>
+	double Apply(const IntegralImage &image, size_t x) const {
+		switch (m_type) {
+			case 0:
+				return Filter0(image, x, m_y, m_width, m_height, SubtractLog);
+			case 1:
+				return Filter1(image, x, m_y, m_width, m_height, SubtractLog);
+			case 2:
+				return Filter2(image, x, m_y, m_width, m_height, SubtractLog);
+			case 3:
+				return Filter3(image, x, m_y, m_width, m_height, SubtractLog);
+			case 4:
+				return Filter4(image, x, m_y, m_width, m_height, SubtractLog);
+			case 5:
+				return Filter5(image, x, m_y, m_width, m_height, SubtractLog);
+		}
+		return 0.0;
+	}
+
+	int type() const { return m_type; }
+	void set_type(int type) { m_type = type; }
+
+	int y() const { return m_y; }
+	void set_y(int y) { m_y = y; }
+
+	int height() const { return m_height; }
+	void set_height(int height) { m_height = height; }
+
+	int width() const { return m_width; }
+	void set_width(int width) { m_width = width; }
+
+private:
+	int m_type;
+	int m_y;
+	int m_height;
+	int m_width;
+};
+
+inline std::ostream &operator<<(std::ostream &stream, const Filter &f) {
+	stream << "Filter(" << f.type() << ", " << f.y() << ", "
+		<< f.height() << ", " << f.width() << ")";
+	return stream;
+}
+	
+}; // namespace chromaprint
+
+#endif
+=========== filter_utils.h
+// Copyright (C) 2010-2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#ifndef CHROMAPRINT_FILTER_UTILS_H_
+#define CHROMAPRINT_FILTER_UTILS_H_
+
+#include <cmath>
+#include <cassert>
+#include "utils.h"
+
+namespace chromaprint {
+
+inline double Subtract(double a, double b) {
+	return a - b;
+}
+
+inline double SubtractLog(double a, double b) {
+	double r = log((1.0 + a) / (1.0 + b));
+	assert(!IsNaN(r));
+	return r;
+}
+
+// oooooooooooooooo
+// oooooooooooooooo
+// oooooooooooooooo
+// oooooooooooooooo
+template <typename IntegralImage, typename Comparator>
+double Filter0(const IntegralImage &image, size_t x, size_t y, size_t w, size_t h, Comparator cmp) {
+	assert(w >= 1);
+	assert(h >= 1);
+
+	double a = image.Area(x, y, x + w, y + h);
+	double b = 0;
+
+	return cmp(a, b);
+}
+
+// ................
+// ................
+// oooooooooooooooo
+// oooooooooooooooo
+template <typename IntegralImage, typename Comparator>
+double Filter1(const IntegralImage &image, size_t x, size_t y, size_t w, size_t h, Comparator cmp) {
+	assert(w >= 1);
+	assert(h >= 1);
+
+	const auto h_2 = h / 2;
+
+	double a = image.Area(x, y + h_2, x + w, y + h  );
+	double b = image.Area(x, y,       x + w, y + h_2);
+
+	return cmp(a, b);
+}
+
+// .......ooooooooo
+// .......ooooooooo
+// .......ooooooooo
+// .......ooooooooo
+template <typename IntegralImage, typename Comparator>
+double Filter2(const IntegralImage &image, size_t x, size_t y, size_t w, size_t h, Comparator cmp) {
+	assert(w >= 1);
+	assert(h >= 1);
+
+	const auto w_2 = w / 2;
+
+	double a = image.Area(x + w_2, y, x + w  , y + h);
+	double b = image.Area(x,       y, x + w_2, y + h);
+
+	return cmp(a, b);
+}
+
+// .......ooooooooo
+// .......ooooooooo
+// ooooooo.........
+// ooooooo.........
+template <typename IntegralImage, typename Comparator>
+double Filter3(const IntegralImage &image, size_t x, size_t y, size_t w, size_t h, Comparator cmp) {
+	assert(x >= 0);
+	assert(y >= 0);
+	assert(w >= 1);
+	assert(h >= 1);
+
+	const auto w_2 = w / 2;
+	const auto h_2 = h / 2;
+
+	double a = image.Area(x,       y + h_2, x + w_2, y + h  ) +
+			   image.Area(x + w_2, y,       x + w  , y + h_2);
+	double b = image.Area(x,       y,       x + w_2, y + h_2) +
+			   image.Area(x + w_2, y + h_2, x + w  , y + h  );
+
+	return cmp(a, b);
+}
+
+// ................
+// oooooooooooooooo
+// ................
+template <typename IntegralImage, typename Comparator>
+double Filter4(const IntegralImage &image, size_t x, size_t y, size_t w, size_t h, Comparator cmp) {
+	assert(w >= 1);
+	assert(h >= 1);
+
+	const auto h_3 = h / 3;
+
+	double a = image.Area(x, y + h_3,     x + w, y + 2 * h_3);
+	double b = image.Area(x, y,           x + w, y + h_3) +
+			   image.Area(x, y + 2 * h_3, x + w, y + h);
+
+	return cmp(a, b);
+}
+
+// .....oooooo.....
+// .....oooooo.....
+// .....oooooo.....
+// .....oooooo.....
+template <typename IntegralImage, typename Comparator>
+double Filter5(const IntegralImage &image, size_t x, size_t y, size_t w, size_t h, Comparator cmp) {
+	assert(w >= 1);
+	assert(h >= 1);
+
+	const auto w_3 = w / 3;
+
+	double a = image.Area(x + w_3,     y, x + 2 * w_3, y + h);
+	double b = image.Area(x,           y, x + w_3,     y + h) +
+			   image.Area(x + 2 * w_3, y, x + w,       y + h);
+
+	return cmp(a, b);
+}
+
+}; // namespace chromaprint
+
+#endif
+=========== quantizer.h
+// Copyright (C) 2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#ifndef CHROMAPRINT_QUANTIZER_H_
+#define CHROMAPRINT_QUANTIZER_H_
+
+#include <cassert>
+#include <ostream>
+
+namespace chromaprint {
+
+class Quantizer {
+public:
+	Quantizer(double t0 = 0.0, double t1 = 0.0, double t2 = 0.0)
+		: m_t0(t0), m_t1(t1), m_t2(t2)
+	{
+		assert(t0 <= t1 && t1 <= t2);
+	}
+
+	int Quantize(double value) const
+	{
+		if (value < m_t1) {
+			if (value < m_t0) {
+				return 0;
+			}
+			return 1;
+		}
+		else {
+			if (value < m_t2) {
+				return 2;
+			}
+			return 3;
+		}
+	}
+
+	double t0() const { return m_t0; }
+	void set_t0(double t) { m_t0 = t; }
+
+	double t1() const { return m_t1; }
+	void set_t1(double t) { m_t1 = t; }
+
+	double t2() const { return m_t2; }
+	void set_t2(double t) { m_t2 = t; }
+
+private:
+	double m_t0, m_t1, m_t2;
+};
+
+inline std::ostream &operator<<(std::ostream &stream, const Quantizer &q)
+{
+	stream << "Quantizer(" << q.t0() << ", " << q.t1() << ", " << q.t2() << ")";
+	return stream;
+}
+
+}; // namespace chromaprint
+
+#endif
+=========== image.h
+// Copyright (C) 2010-2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#ifndef CHROMAPRINT_IMAGE_H_
+#define CHROMAPRINT_IMAGE_H_
+
+#include <vector>
+#include <algorithm>
+#include <cassert>
+
+#ifdef NDEBUG
+#define CHROMAPRINT_IMAGE_ROW_TYPE double *
+#define CHROMAPRINT_IMAGE_ROW_TYPE_CAST(x, c) x
+#else
+#define CHROMAPRINT_IMAGE_ROW_TYPE ImageRow
+#define CHROMAPRINT_IMAGE_ROW_TYPE_CAST(x, c) ImageRow(x, c)
+#endif
+
+namespace chromaprint {
+
+class ImageRow
+{
+public:
+	explicit ImageRow(double *data, int columns) : m_data(data), m_columns(columns)
+	{
+	}
+
+	int NumColumns() const { return m_columns; }
+
+	double &Column(int i)
+	{
+		assert(0 <= i && i < NumColumns());
+		return m_data[i];
+	}
+
+	double &operator[](int i)
+	{
+		return Column(i);
+	}
+
+private:
+	double *m_data;
+	int m_columns;
+};
+
+class Image
+{
+public:
+	explicit Image(int columns) : m_columns(columns)
+	{
+	}
+
+	Image(int columns, int rows) : m_columns(columns), m_data(columns * rows)
+	{
+	}
+
+	template<class Iterator>
+	Image(int columns, Iterator first, Iterator last) : m_columns(columns), m_data(first, last)
+	{
+	}
+
+	int NumColumns() const { return m_columns; }
+	int NumRows() const { return int(m_data.size() / m_columns); }
+
+	void AddRow(const std::vector<double> &row)
+	{
+		m_data.resize(m_data.size() + m_columns);
+		std::copy(row.begin(), row.end(), m_data.end() - m_columns);
+	}
+
+	CHROMAPRINT_IMAGE_ROW_TYPE Row(int i)
+	{
+		assert(0 <= i && i < NumRows());
+		return CHROMAPRINT_IMAGE_ROW_TYPE_CAST(&m_data[m_columns * i], m_columns);
+	}
+
+	CHROMAPRINT_IMAGE_ROW_TYPE operator[](int i)
+	{
+		return Row(i);
+	}
+
+private:
+	int m_columns;
+	std::vector<double> m_data;
+};
+
+}; // namespace chromaprint
+
+#endif
+=========== integral_image.h
+=========== chroma.h
+// Copyright (C) 2010-2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#ifndef CHROMAPRINT_CHROMA_H_
+#define CHROMAPRINT_CHROMA_H_
+
+#include <math.h>
+#include <vector>
+#include "utils.h"
+#include "fft_frame_consumer.h"
+#include "feature_vector_consumer.h"
+
+namespace chromaprint {
+
+class Chroma : public FFTFrameConsumer {
+public:
+	Chroma(int min_freq, int max_freq, int frame_size, int sample_rate, FeatureVectorConsumer *consumer);
+	~Chroma();
+
+	bool interpolate() const {
+		return m_interpolate;
+	}
+
+	void set_interpolate(bool interpolate) {
+		m_interpolate = interpolate;
+	}
+
+	void Reset();
+	void Consume(const FFTFrame &frame);
+
+private:
+	CHROMAPRINT_DISABLE_COPY(Chroma);
+
+	void PrepareNotes(int min_freq, int max_freq, int frame_size, int sample_rate);
+
+	bool m_interpolate;
+	std::vector<char> m_notes;
+	std::vector<double> m_notes_frac;
+	int m_min_index;
+	int m_max_index;
+	std::vector<double> m_features;
+	FeatureVectorConsumer *m_consumer;
+};
+
+}; // namespace chromaprint
+
+#endif
+=========== chroma.cpp
+// Copyright (C) 2010-2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#include <limits>
+#include <cmath>
+#include "fft_frame.h"
+#include "utils.h"
+#include "chroma.h"
+#include "debug.h"
+
+namespace chromaprint {
+
+static const int NUM_BANDS = 12;
+
+inline double FreqToOctave(double freq, double base = 440.0 / 16.0)
+{
+	return log(freq / base) / log(2.0);
+}
+
+Chroma::Chroma(int min_freq, int max_freq, int frame_size, int sample_rate, FeatureVectorConsumer *consumer)
+	: m_interpolate(false),
+	  m_notes(frame_size),
+	  m_notes_frac(frame_size),
+	  m_features(NUM_BANDS),
+	  m_consumer(consumer)
+{
+	PrepareNotes(min_freq, max_freq, frame_size, sample_rate);
+}
+
+Chroma::~Chroma()
+{
+}
+
+void Chroma::PrepareNotes(int min_freq, int max_freq, int frame_size, int sample_rate)
+{
+	m_min_index = std::max(1, FreqToIndex(min_freq, frame_size, sample_rate));
+	m_max_index = std::min(frame_size / 2, FreqToIndex(max_freq, frame_size, sample_rate));
+	for (int i = m_min_index; i < m_max_index; i++) {
+		double freq = IndexToFreq(i, frame_size, sample_rate);
+		double octave = FreqToOctave(freq);
+		double note = NUM_BANDS * (octave - floor(octave)); 
+		m_notes[i] = (char)note;
+		m_notes_frac[i] = note - m_notes[i];
+	}
+}
+
+void Chroma::Reset()
+{
+}
+
+void Chroma::Consume(const FFTFrame &frame)
+{
+	fill(m_features.begin(), m_features.end(), 0.0);
+	for (int i = m_min_index; i < m_max_index; i++) {
+		int note = m_notes[i];
+		double energy = frame[i];
+		if (m_interpolate) {
+			int note2 = note;
+			double a = 1.0;
+			if (m_notes_frac[i] < 0.5) {
+				note2 = (note + NUM_BANDS - 1) % NUM_BANDS;
+				a = 0.5 + m_notes_frac[i];
+			}
+			if (m_notes_frac[i] > 0.5) {
+				note2 = (note + 1) % NUM_BANDS;
+				a = 1.5 - m_notes_frac[i];
+			}
+			m_features[note] += energy * a; 
+			m_features[note2] += energy * (1.0 - a); 
+		}
+		else {
+			m_features[note] += energy; 
+		}
+	}
+	m_consumer->Consume(m_features);
+}
+
+}; // namespace chromaprint
+=========== chroma_filter.h
+// Copyright (C) 2010-2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#ifndef CHROMAPRINT_CHROMA_FILTER_H_
+#define CHROMAPRINT_CHROMA_FILTER_H_
+
+#include <vector>
+#include "feature_vector_consumer.h"
+
+namespace chromaprint {
+	
+class ChromaFilter : public FeatureVectorConsumer {
+public:
+	ChromaFilter(const double *coefficients, int length, FeatureVectorConsumer *consumer);
+	~ChromaFilter();
+
+	void Reset();
+	void Consume(std::vector<double> &features);
+
+	FeatureVectorConsumer *consumer() { return m_consumer; }
+	void set_consumer(FeatureVectorConsumer *consumer) { m_consumer = consumer; }
+
+private:
+	const double *m_coefficients;
+	int m_length;
+	std::vector< std::vector<double> > m_buffer;
+	std::vector<double> m_result;
+	int m_buffer_offset;
+	int m_buffer_size;
+	FeatureVectorConsumer *m_consumer;
+};
+
+}; // namespace chromaprint
+
+#endif
+=========== chroma_filter.cpp
+// Copyright (C) 2010-2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#include <limits>
+#include <assert.h>
+#include <math.h>
+#include "chroma_filter.h"
+#include "utils.h"
+
+namespace chromaprint {
+
+ChromaFilter::ChromaFilter(const double *coefficients, int length, FeatureVectorConsumer *consumer)
+	: m_coefficients(coefficients),
+	  m_length(length),
+	  m_buffer(8),
+	  m_result(12),
+	  m_buffer_offset(0),
+	  m_buffer_size(1),
+	  m_consumer(consumer)
+{
+}
+
+ChromaFilter::~ChromaFilter()
+{
+}
+
+void ChromaFilter::Reset()
+{
+	m_buffer_size = 1;
+	m_buffer_offset = 0;
+}
+
+void ChromaFilter::Consume(std::vector<double> &features)
+{
+	m_buffer[m_buffer_offset] = features;
+	m_buffer_offset = (m_buffer_offset + 1) % 8;
+	if (m_buffer_size >= m_length) {
+		int offset = (m_buffer_offset + 8 - m_length) % 8;
+		fill(m_result.begin(), m_result.end(), 0.0);
+		for (int i = 0; i < 12; i++) {
+			for (int j = 0; j < m_length; j++) {
+				m_result[i] += m_buffer[(offset + j) % 8][i] * m_coefficients[j];
+			}
+		}
+		m_consumer->Consume(m_result);
+	}
+	else {
+		m_buffer_size++;
+	}
+}
+
+}; // namespace chromaprint
+=========== chroma_normalizer.h
+// Copyright (C) 2010-2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#ifndef CHROMAPRINT_CHROMA_NORMALIZER_H_
+#define CHROMAPRINT_CHROMA_NORMALIZER_H_
+
+#include <vector>
+#include <algorithm>
+#include "feature_vector_consumer.h"
+#include "utils.h"
+
+namespace chromaprint {
+
+class ChromaNormalizer : public FeatureVectorConsumer {
+public:
+	ChromaNormalizer(FeatureVectorConsumer *consumer) : m_consumer(consumer) {}
+	~ChromaNormalizer() {}
+	void Reset() {}
+
+	void Consume(std::vector<double> &features)
+	{
+		NormalizeVector(features.begin(), features.end(),
+						chromaprint::EuclideanNorm<std::vector<double>::iterator>,
+						0.01);
+		m_consumer->Consume(features);
+	}
+
+private:
+	CHROMAPRINT_DISABLE_COPY(ChromaNormalizer);
+
+	FeatureVectorConsumer *m_consumer;
+};
+
+}; // namespace chromaprint
+
+#endif
+=========== fft_frame.h
+// Copyright (C) 2010-2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#ifndef CHROMAPRINT_FFT_FRAME_H_
+#define CHROMAPRINT_FFT_FRAME_H_
+
+#include <vector>
+
+namespace chromaprint {
+
+typedef std::vector<double> FFTFrame;
+
+}; // namespace chromaprint
+
+#endif
+
+=========== fft.cpp
+// Copyright (C) 2010-2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#include "audio/audio_slicer.h"
+#include "utils.h"
+#include "fft_lib.h"
+#include "fft.h"
+#include "debug.h"
+
+namespace chromaprint {
+
+FFT::FFT(size_t frame_size, size_t overlap, FFTFrameConsumer *consumer)
+	: m_frame(1 + frame_size / 2), m_slicer(frame_size, frame_size - overlap), m_lib(new FFTLib(frame_size)), m_consumer(consumer) {}
+
+FFT::~FFT() {}
+
+void FFT::Reset() {
+	m_slicer.Reset();
+}
+
+void FFT::Consume(const int16_t *input, int length) {
+	m_slicer.Process(input, input + length, [&](const int16_t *b1, const int16_t *e1, const int16_t *b2, const int16_t *e2) {
+		m_lib->Load(b1, e1, b2, e2);
+		m_lib->Compute(m_frame);
+		m_consumer->Consume(m_frame);
+	});
+}
+
+}; // namespace chromaprint
+=========== fft.h
+// Copyright (C) 2010-2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#ifndef CHROMAPRINT_FFT_H_
+#define CHROMAPRINT_FFT_H_
+
+#include <cmath>
+#include <memory>
+#include "utils.h"
+#include "fft_frame.h"
+#include "fft_frame_consumer.h"
+#include "audio_consumer.h"
+#include "audio/audio_slicer.h"
+
+namespace chromaprint {
+
+class FFTLib;
+
+class FFT : public AudioConsumer
+{
+public:
+	FFT(size_t frame_size, size_t overlap, FFTFrameConsumer *consumer);
+	~FFT();
+
+	size_t frame_size() const {
+		return m_slicer.size();
+	}
+
+	size_t increment() const {
+		return m_slicer.increment();
+	}
+
+	size_t overlap() const {
+		return m_slicer.size() - m_slicer.increment();
+	}
+
+	void Reset();
+	void Consume(const int16_t *input, int length) override;
+
+private:
+	CHROMAPRINT_DISABLE_COPY(FFT);
+
+	FFTFrame m_frame;
+	AudioSlicer<int16_t> m_slicer;
+	std::unique_ptr<FFTLib> m_lib;
+	FFTFrameConsumer *m_consumer;
+};
+
+}; // namespace chromaprint
+
+#endif
+=========== fingerprint_calculator.cpp
+// Copyright (C) 2010-2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#include "fingerprint_calculator.h"
+#include "classifier.h"
+#include "debug.h"
+#include "utils.h"
+
+namespace chromaprint {
+
+FingerprintCalculator::FingerprintCalculator(const Classifier *classifiers, size_t num_classifiers)
+	: m_classifiers(classifiers), m_num_classifiers(num_classifiers), m_image(256)
+{
+	m_max_filter_width = 0;
+	for (size_t i = 0; i < num_classifiers; i++) {
+		m_max_filter_width = std::max(m_max_filter_width, (size_t) classifiers[i].filter().width());
+	}
+	assert(m_max_filter_width > 0);
+	assert(m_max_filter_width < 256);
+}
+
+uint32_t FingerprintCalculator::CalculateSubfingerprint(size_t offset)
+{
+	uint32_t bits = 0;
+	for (size_t i = 0; i < m_num_classifiers; i++) {
+		bits = (bits << 2) | GrayCode(m_classifiers[i].Classify(m_image, offset));
+	}
+	return bits;
+}
+
+void FingerprintCalculator::Reset() {
+	m_image.Reset();
+	m_fingerprint.clear();
+}
+
+void FingerprintCalculator::Consume(std::vector<double> &features) {
+	m_image.AddRow(features);
+	if (m_image.num_rows() >= m_max_filter_width) {
+		m_fingerprint.push_back(CalculateSubfingerprint(m_image.num_rows() - m_max_filter_width));
+	}
+}
+
+const std::vector<uint32_t> &FingerprintCalculator::GetFingerprint() const {
+	return m_fingerprint;
+}
+
+void FingerprintCalculator::ClearFingerprint() {
+	m_fingerprint.clear();
+}
+
+}; // namespace chromaprint
+=========== fingerprint_compressor.cpp
+// Copyright (C) 2010-2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#include <algorithm>
+#include "fingerprint_compressor.h"
+#include "utils.h"
+#include "utils/pack_int3_array.h"
+#include "utils/pack_int5_array.h"
+
+namespace chromaprint {
+
+static const int kNormalBits = 3;
+static const int kMaxNormalValue = (1 << kNormalBits) - 1;
+
+FingerprintCompressor::FingerprintCompressor()
+{
+}
+
+void FingerprintCompressor::ProcessSubfingerprint(uint32_t x)
+{
+	int bit = 1, last_bit = 0;
+	while (x != 0) {
+		if ((x & 1) != 0) {
+			const auto value = bit - last_bit;
+			if (value >= kMaxNormalValue) {
+				m_normal_bits.push_back(kMaxNormalValue);
+				m_exceptional_bits.push_back(value - kMaxNormalValue);
+			} else {
+				m_normal_bits.push_back(value);
+			}
+			last_bit = bit;
+		}
+		x >>= 1;
+		bit++;
+	}
+	m_normal_bits.push_back(0);
+}
+
+void FingerprintCompressor::Compress(const std::vector<uint32_t> &data, int algorithm, std::string &output)
+{
+	const auto size = data.size();
+
+	m_normal_bits.clear();
+	m_exceptional_bits.clear();
+
+	if (size > 0) {
+		m_normal_bits.reserve(size);
+		m_exceptional_bits.reserve(size / 10);
+		ProcessSubfingerprint(data[0]);
+		for (size_t i = 1; i < size; i++) {
+			ProcessSubfingerprint(data[i] ^ data[i - 1]);
+		}
+	}
+
+	output.resize(4 + GetPackedInt3ArraySize(m_normal_bits.size()) + GetPackedInt5ArraySize(m_exceptional_bits.size()));
+	output[0] = algorithm & 255;
+	output[1] = (size >> 16) & 255;
+	output[2] = (size >>  8) & 255;
+	output[3] = (size      ) & 255;
+
+	auto ptr = output.begin() + 4;
+	ptr = PackInt3Array(m_normal_bits.begin(), m_normal_bits.end(), ptr);
+	ptr = PackInt5Array(m_exceptional_bits.begin(), m_exceptional_bits.end(), ptr);
+}
+
+}; // namespace chromaprint
+
+=========== fingerprinter.cpp
+// Copyright (C) 2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#include <string.h>
+#include "fingerprinter.h"
+#include "chroma.h"
+#include "chroma_normalizer.h"
+#include "chroma_filter.h"
+#include "fft.h"
+#include "audio_processor.h"
+#include "image_builder.h"
+#include "silence_remover.h"
+#include "fingerprint_calculator.h"
+#include "fingerprinter_configuration.h"
+#include "classifier.h"
+#include "utils.h"
+#include "debug.h"
+
+namespace chromaprint {
+
+static const int MIN_FREQ = 28;
+static const int MAX_FREQ = 3520;
+
+Fingerprinter::Fingerprinter(FingerprinterConfiguration *config) {
+	if (!config) {
+		config = new FingerprinterConfigurationTest1();
+	}
+	m_fingerprint_calculator = new FingerprintCalculator(config->classifiers(), config->num_classifiers());
+	m_chroma_normalizer = new ChromaNormalizer(m_fingerprint_calculator);
+	m_chroma_filter = new ChromaFilter(config->filter_coefficients(), config->num_filter_coefficients(), m_chroma_normalizer);
+	m_chroma = new Chroma(MIN_FREQ, MAX_FREQ, config->frame_size(), config->sample_rate(), m_chroma_filter);
+	//m_chroma->set_interpolate(true);
+	m_fft = new FFT(config->frame_size(), config->frame_overlap(), m_chroma);
+	if (config->remove_silence()) {
+		m_silence_remover = new SilenceRemover(m_fft);
+		m_silence_remover->set_threshold(config->silence_threshold());
+		m_audio_processor = new AudioProcessor(config->sample_rate(), m_silence_remover);
+	}
+	else {
+		m_silence_remover = 0;
+		m_audio_processor = new AudioProcessor(config->sample_rate(), m_fft);
+	}
+	m_config = config;
+}
+
+Fingerprinter::~Fingerprinter()
+{
+	delete m_audio_processor;
+	if (m_silence_remover) {
+		delete m_silence_remover;
+	}
+	delete m_fft;
+	delete m_chroma;
+	delete m_chroma_filter;
+	delete m_chroma_normalizer;
+	delete m_fingerprint_calculator;
+	delete m_config;
+}
+
+bool Fingerprinter::SetOption(const char *name, int value)
+{
+	if (!strcmp(name, "silence_threshold")) {
+		if (m_silence_remover) {
+			m_silence_remover->set_threshold(value);
+			return true;
+		}
+	}
+	return false;
+}
+
+bool Fingerprinter::Start(int sample_rate, int num_channels)
+{
+	if (!m_audio_processor->Reset(sample_rate, num_channels)) {
+		// FIXME save error message somewhere
+		return false;
+	}
+	m_fft->Reset();
+	m_chroma->Reset();
+	m_chroma_filter->Reset();
+	m_chroma_normalizer->Reset();
+	m_fingerprint_calculator->Reset();
+	return true;
+}
+
+void Fingerprinter::Consume(const int16_t *samples, int length)
+{
+	assert(length >= 0);
+	m_audio_processor->Consume(samples, length);
+}
+
+void Fingerprinter::Finish()
+{
+	m_audio_processor->Flush();
+}
+
+const std::vector<uint32_t> &Fingerprinter::GetFingerprint() const {
+	return m_fingerprint_calculator->GetFingerprint();
+}
+
+void Fingerprinter::ClearFingerprint() {
+	m_fingerprint_calculator->ClearFingerprint();
+}
+
+}; // namespace chromaprint
+=========== audio_processor.cpp
+// Copyright (C) 2010-2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#include <assert.h>
+#include <algorithm>
+#include <stdio.h>
+extern "C" {
+#include "avresample/avcodec.h"
+}
+#include "debug.h"
+#include "audio_processor.h"
+
+namespace chromaprint {
+
+static const int kMinSampleRate = 1000;
+static const int kMaxBufferSize = 1024 * 32;
+
+// Resampler configuration
+static const int kResampleFilterLength = 16;
+static const int kResamplePhaseShift = 8;
+static const int kResampleLinear = 0;
+static const double kResampleCutoff = 0.8;
+
+AudioProcessor::AudioProcessor(int sample_rate, AudioConsumer *consumer)
+	: m_buffer(kMaxBufferSize),
+	  m_buffer_offset(0),
+	  m_resample_buffer(kMaxBufferSize),
+	  m_target_sample_rate(sample_rate),
+	  m_consumer(consumer),
+	  m_resample_ctx(0)
+{
+}
+
+AudioProcessor::~AudioProcessor()
+{
+	if (m_resample_ctx) {
+		av_resample_close(m_resample_ctx);
+	}
+}
+
+void AudioProcessor::LoadMono(const int16_t *input, int length)
+{
+	int16_t *output = m_buffer.data() + m_buffer_offset;
+	while (length--) {
+		*output++ = input[0];
+		input++;
+	}
+}
+
+void AudioProcessor::LoadStereo(const int16_t *input, int length)
+{
+	int16_t *output = m_buffer.data() + m_buffer_offset;
+	while (length--) {
+		*output++ = (input[0] + input[1]) / 2;
+		input += 2;
+	}
+}
+
+void AudioProcessor::LoadMultiChannel(const int16_t *input, int length)
+{
+	int16_t *output = m_buffer.data() + m_buffer_offset;
+	while (length--) {
+		int32_t sum = 0;
+		for (int i = 0; i < m_num_channels; i++) {
+			sum += *input++;
+		}
+		*output++ = (int16_t)(sum / m_num_channels);
+	}
+}
+
+int AudioProcessor::Load(const int16_t *input, int length)
+{
+	assert(length >= 0);
+	assert(m_buffer_offset <= m_buffer.size());
+	length = std::min(length, static_cast<int>(m_buffer.size() - m_buffer_offset));
+	switch (m_num_channels) {
+	case 1:
+		LoadMono(input, length);
+		break;
+	case 2:
+		LoadStereo(input, length);
+		break;
+	default:
+		LoadMultiChannel(input, length);
+		break;
+	}
+	m_buffer_offset += length;
+	return length;
+}
+
+void AudioProcessor::Resample()
+{
+	if (!m_resample_ctx) {
+		m_consumer->Consume(m_buffer.data(), int(m_buffer_offset));
+		m_buffer_offset = 0;
+		return;
+	}
+	int consumed = 0;
+	int length = av_resample(m_resample_ctx, m_resample_buffer.data(), m_buffer.data(), &consumed, int(m_buffer_offset), kMaxBufferSize, 1);
+	if (length > kMaxBufferSize) {
+		DEBUG("chromaprint::AudioProcessor::Resample() -- Resampling overwrote output buffer.");
+		length = kMaxBufferSize;
+	}
+	m_consumer->Consume(m_resample_buffer.data(), length);
+	int remaining = int(m_buffer_offset - consumed);
+	if (remaining > 0) {
+		std::copy(m_buffer.begin() + consumed, m_buffer.begin() + m_buffer_offset, m_buffer.begin());
+	}
+	else if (remaining < 0) {
+		DEBUG("chromaprint::AudioProcessor::Resample() -- Resampling overread input buffer.");
+		remaining = 0;
+	}
+	m_buffer_offset = remaining;
+}
+
+
+bool AudioProcessor::Reset(int sample_rate, int num_channels)
+{
+	if (num_channels <= 0) {
+		DEBUG("chromaprint::AudioProcessor::Reset() -- No audio channels.");
+		return false;
+	}
+	if (sample_rate <= kMinSampleRate) {
+		DEBUG("chromaprint::AudioProcessor::Reset() -- Sample rate less than "
+              << kMinSampleRate << " (" << sample_rate << ").");
+		return false;
+	}
+	m_buffer_offset = 0;
+	if (m_resample_ctx) {
+		av_resample_close(m_resample_ctx);
+		m_resample_ctx = 0;
+	}
+	if (sample_rate != m_target_sample_rate) {
+		m_resample_ctx = av_resample_init(
+			m_target_sample_rate, sample_rate,
+			kResampleFilterLength,
+			kResamplePhaseShift,
+			kResampleLinear,
+			kResampleCutoff);
+	}
+	m_num_channels = num_channels;
+	return true;
+}
+
+void AudioProcessor::Consume(const int16_t *input, int length)
+{
+	assert(length >= 0);
+	assert(length % m_num_channels == 0);
+	length /= m_num_channels;
+	while (length > 0) {
+		int consumed = Load(input, length); 
+		input += consumed * m_num_channels;
+		length -= consumed;
+		if (m_buffer.size() == m_buffer_offset) {
+			Resample();
+			if (m_buffer.size() == m_buffer_offset) {
+				DEBUG("chromaprint::AudioProcessor::Consume() -- Resampling failed?");
+				return;
+			}
+		}
+	}
+}
+
+void AudioProcessor::Flush()
+{
+	if (m_buffer_offset) {
+		Resample();
+	}
+}
+
+}; // namespace chromaprint
+=========== utils.h
+// Copyright (C) 2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#ifndef CHROMAPRINT_UTILS_H_
+#define CHROMAPRINT_UTILS_H_
+
+#if defined(HAVE_CONFIG_H)
+#include <config.h>
+#endif
+
+#include <math.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <limits.h>
+#include <algorithm>
+#include <limits>
+#include <iterator>
+#include "debug.h"
+
+#define CHROMAPRINT_DISABLE_COPY(ClassName) \
+	ClassName(const ClassName &);			\
+	void operator=(const ClassName &);
+
+namespace chromaprint {
+
+#ifndef HAVE_ROUND
+static inline double round(double x)
+{
+   if (x >= 0.0)
+      return floor(x + 0.5);
+   else
+      return ceil(x - 0.5);
+}
+#endif
+
+template<class RandomAccessIterator>
+void PrepareHammingWindow(RandomAccessIterator first, RandomAccessIterator last, double scale = 1.0)
+{
+	int i = 0;
+	const auto size = std::distance(first, last);
+	while (first != last) {
+		*first++ = scale * (0.54 - 0.46 * cos(i++ * 2.0 * M_PI / (size - 1)));
+	}
+}
+
+template <typename InputIt, typename WindowIt, typename OutputIt>
+void ApplyWindow(InputIt first, InputIt last, WindowIt &window, OutputIt &output)
+{
+	auto input = first;
+	while (input != last) {
+		*output = *input * *window;
+		++input;
+		++window;
+		++output;
+	}
+}
+
+template<class Iterator>
+typename std::iterator_traits<Iterator>::value_type Sum(Iterator first, Iterator last)
+{
+	typename std::iterator_traits<Iterator>::value_type sum = 0;
+	while (first != last) {
+		sum += *first;
+		++first;
+	}
+	return sum;
+}
+
+template<class Iterator>
+typename std::iterator_traits<Iterator>::value_type EuclideanNorm(Iterator first, Iterator last)
+{
+	typename std::iterator_traits<Iterator>::value_type squares = 0;
+	while (first != last) {
+		squares += *first * *first;
+		++first;
+	}
+	return (squares > 0) ? sqrt(squares) : 0;
+}
+
+template<class Iterator, class Func>
+void NormalizeVector(Iterator first, Iterator last, Func func, double threshold = 0.01)
+{
+	double norm = func(first, last);
+	if (norm < threshold) {
+		std::fill(first, last, 0.0);
+	}
+	else {
+		while (first != last) {
+			*first /= norm;
+			++first;
+		}
+	}
+}
+
+inline int GrayCode(int i)
+{
+	static const unsigned char CODES[] = { 0, 1, 3, 2 };
+	return CODES[i];
+}
+
+inline double IndexToFreq(int i, int frame_size, int sample_rate)
+{
+	return double(i) * sample_rate / frame_size;
+}
+
+inline int FreqToIndex(double freq, int frame_size, int sample_rate)
+{
+	return (int)round(frame_size * freq / sample_rate);
+}
+
+template<class T>
+inline bool IsNaN(T value)
+{
+	return value != value;
+}
+
+inline double FreqToBark(double f)
+{
+	double z = (26.81 * f) / (1960.0 + f) - 0.53;
+
+	if (z < 2.0) {
+		z = z + 0.15 * (2.0 - z);
+	} else if (z > 20.1) {
+		z = z + 0.22 * (z - 20.1);
+	}
+
+	return z;
+}
+
+// https://graphics.stanford.edu/~seander/bithacks.html#CountBitsSetParallel
+#define CHROMAPRINT_POPCNT_IMPL(T) \
+	v = v - ((v >> 1) & (T)~(T)0/3);                           \
+	v = (v & (T)~(T)0/15*3) + ((v >> 2) & (T)~(T)0/15*3);      \
+	v = (v + (v >> 4)) & (T)~(T)0/255*15;                      \
+	c = (T)(v * ((T)~(T)0/255)) >> (sizeof(T) - 1) * CHAR_BIT; \
+
+#ifdef __GNUC__
+#define CHROMAPRINT_POPCNT_IMPL_32 c = __builtin_popcount(v);
+#define CHROMAPRINT_POPCNT_IMPL_64 c = __builtin_popcountll(v);
+#else
+#define CHROMAPRINT_POPCNT_IMPL_32 CHROMAPRINT_POPCNT_IMPL(uint32_t)
+#define CHROMAPRINT_POPCNT_IMPL_64 CHROMAPRINT_POPCNT_IMPL(uint64_t)
+#endif
+
+template<typename T, int Size, bool IsSigned>
+struct _CountSetBits_Impl {
+	static unsigned int Do(T v) {
+		return T::not_implemented;
+	}
+};
+
+template<typename T>
+inline unsigned int CountSetBits(T v) {
+	return _CountSetBits_Impl<T, sizeof(T), std::numeric_limits<T>::is_signed>::Do(v);
+}
+
+template<typename T, int Size>
+struct _CountSetBits_Impl<T, Size, true> {
+	static unsigned int Do(T v) {
+		return CountSetBits(SignedToUnsigned(v));
+	}
+};
+
+template<typename T>
+struct _CountSetBits_Impl<T, 4, false> {
+	static unsigned int Do(T v) {
+		unsigned int c;
+		CHROMAPRINT_POPCNT_IMPL_32;
+		return c;
+	}
+};
+
+template<typename T>
+struct _CountSetBits_Impl<T, 8, false> {
+	static unsigned int Do(T v) {
+		unsigned int c;
+		CHROMAPRINT_POPCNT_IMPL_64;
+		return c;
+	}
+};
+
+#undef CHROMAPRINT_POPCNT_IMPL
+#undef CHROMAPRINT_POPCNT_IMPL_32
+#undef CHROMAPRINT_POPCNT_IMPL_64
+
+template<typename T>
+inline unsigned int HammingDistance(T a, T b) {
+	return CountSetBits(a ^ b);
+}
+
+}; // namespace chromaprint
+
+#endif
+=========== utils/base64.cpp
+// Copyright (C) 2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+#include "base64.h"
+#include <cassert>
+
+namespace chromaprint {
+
+void Base64Encode(const std::string &src, std::string &dest)
+{
+	dest.resize(GetBase64EncodedSize(src.size()));
+	const auto end = Base64Encode(src.cbegin(), src.cend(), dest.begin());
+	assert(dest.end() == end);
+}
+
+std::string Base64Encode(const std::string &src)
+{
+	std::string dest;
+	Base64Encode(src, dest);
+	return dest;
+}
+
+void Base64Decode(const std::string &src, std::string &dest)
+{
+	dest.resize(GetBase64DecodedSize(src.size()));
+	const auto end = Base64Decode(src.cbegin(), src.cend(), dest.begin());
+	assert(dest.end() == end);
+}
+
+std::string Base64Decode(const std::string &src)
+{
+	std::string dest;
+	Base64Decode(src, dest);
+	return dest;
+}
+
+}; // namespace chromaprint
+=========== utils/pack_int3_array.h
+// Copyright (C) 2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+// This file was automatically generate using gen_bit_writer.py, do not edit.
+
+#ifndef CHROMAPRINT_UTILS_PACK_INT3_ARRAY_H_
+#define CHROMAPRINT_UTILS_PACK_INT3_ARRAY_H_
+
+#include <algorithm>
+
+namespace chromaprint {
+
+inline size_t GetPackedInt3ArraySize(size_t size) {
+	return (size * 3 + 7) / 8;
+}
+
+template <typename InputIt, typename OutputIt>
+inline OutputIt PackInt3Array(const InputIt first, const InputIt last, OutputIt dest) {
+	auto size = std::distance(first, last);
+	auto src = first;
+	while (size >= 8) {
+		const unsigned char s0 = *src++;
+		const unsigned char s1 = *src++;
+		const unsigned char s2 = *src++;
+		const unsigned char s3 = *src++;
+		const unsigned char s4 = *src++;
+		const unsigned char s5 = *src++;
+		const unsigned char s6 = *src++;
+		const unsigned char s7 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x07)) | ((s1 & 0x07) << 3) | ((s2 & 0x03) << 6);
+		*dest++ = (unsigned char) ((s2 & 0x04) >> 2) | ((s3 & 0x07) << 1) | ((s4 & 0x07) << 4) | ((s5 & 0x01) << 7);
+		*dest++ = (unsigned char) ((s5 & 0x06) >> 1) | ((s6 & 0x07) << 2) | ((s7 & 0x07) << 5);
+		size -= 8;
+	}
+	if (size == 7) {
+		const unsigned char s0 = *src++;
+		const unsigned char s1 = *src++;
+		const unsigned char s2 = *src++;
+		const unsigned char s3 = *src++;
+		const unsigned char s4 = *src++;
+		const unsigned char s5 = *src++;
+		const unsigned char s6 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x07)) | ((s1 & 0x07) << 3) | ((s2 & 0x03) << 6);
+		*dest++ = (unsigned char) ((s2 & 0x04) >> 2) | ((s3 & 0x07) << 1) | ((s4 & 0x07) << 4) | ((s5 & 0x01) << 7);
+		*dest++ = (unsigned char) ((s5 & 0x06) >> 1) | ((s6 & 0x07) << 2);
+	} else if (size == 6) {
+		const unsigned char s0 = *src++;
+		const unsigned char s1 = *src++;
+		const unsigned char s2 = *src++;
+		const unsigned char s3 = *src++;
+		const unsigned char s4 = *src++;
+		const unsigned char s5 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x07)) | ((s1 & 0x07) << 3) | ((s2 & 0x03) << 6);
+		*dest++ = (unsigned char) ((s2 & 0x04) >> 2) | ((s3 & 0x07) << 1) | ((s4 & 0x07) << 4) | ((s5 & 0x01) << 7);
+		*dest++ = (unsigned char) ((s5 & 0x06) >> 1);
+	} else if (size == 5) {
+		const unsigned char s0 = *src++;
+		const unsigned char s1 = *src++;
+		const unsigned char s2 = *src++;
+		const unsigned char s3 = *src++;
+		const unsigned char s4 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x07)) | ((s1 & 0x07) << 3) | ((s2 & 0x03) << 6);
+		*dest++ = (unsigned char) ((s2 & 0x04) >> 2) | ((s3 & 0x07) << 1) | ((s4 & 0x07) << 4);
+	} else if (size == 4) {
+		const unsigned char s0 = *src++;
+		const unsigned char s1 = *src++;
+		const unsigned char s2 = *src++;
+		const unsigned char s3 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x07)) | ((s1 & 0x07) << 3) | ((s2 & 0x03) << 6);
+		*dest++ = (unsigned char) ((s2 & 0x04) >> 2) | ((s3 & 0x07) << 1);
+	} else if (size == 3) {
+		const unsigned char s0 = *src++;
+		const unsigned char s1 = *src++;
+		const unsigned char s2 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x07)) | ((s1 & 0x07) << 3) | ((s2 & 0x03) << 6);
+		*dest++ = (unsigned char) ((s2 & 0x04) >> 2);
+	} else if (size == 2) {
+		const unsigned char s0 = *src++;
+		const unsigned char s1 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x07)) | ((s1 & 0x07) << 3);
+	} else if (size == 1) {
+		const unsigned char s0 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x07));
+	}
+	 return dest;
+}
+
+}; // namespace chromaprint
+
+#endif
+=========== utils/pack_int5_array.h
+// Copyright (C) 2016  Lukas Lalinsky
+// Distributed under the MIT license, see the LICENSE file for details.
+
+// This file was automatically generate using gen_bit_writer.py, do not edit.
+
+#ifndef CHROMAPRINT_UTILS_PACK_INT5_ARRAY_H_
+#define CHROMAPRINT_UTILS_PACK_INT5_ARRAY_H_
+
+#include <algorithm>
+
+namespace chromaprint {
+
+inline size_t GetPackedInt5ArraySize(size_t size) {
+	return (size * 5 + 7) / 8;
+}
+
+template <typename InputIt, typename OutputIt>
+inline OutputIt PackInt5Array(const InputIt first, const InputIt last, OutputIt dest) {
+	auto size = std::distance(first, last);
+	auto src = first;
+	while (size >= 8) {
+		const unsigned char s0 = *src++;
+		const unsigned char s1 = *src++;
+		const unsigned char s2 = *src++;
+		const unsigned char s3 = *src++;
+		const unsigned char s4 = *src++;
+		const unsigned char s5 = *src++;
+		const unsigned char s6 = *src++;
+		const unsigned char s7 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x1f)) | ((s1 & 0x07) << 5);
+		*dest++ = (unsigned char) ((s1 & 0x18) >> 3) | ((s2 & 0x1f) << 2) | ((s3 & 0x01) << 7);
+		*dest++ = (unsigned char) ((s3 & 0x1e) >> 1) | ((s4 & 0x0f) << 4);
+		*dest++ = (unsigned char) ((s4 & 0x10) >> 4) | ((s5 & 0x1f) << 1) | ((s6 & 0x03) << 6);
+		*dest++ = (unsigned char) ((s6 & 0x1c) >> 2) | ((s7 & 0x1f) << 3);
+		size -= 8;
+	}
+	if (size == 7) {
+		const unsigned char s0 = *src++;
+		const unsigned char s1 = *src++;
+		const unsigned char s2 = *src++;
+		const unsigned char s3 = *src++;
+		const unsigned char s4 = *src++;
+		const unsigned char s5 = *src++;
+		const unsigned char s6 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x1f)) | ((s1 & 0x07) << 5);
+		*dest++ = (unsigned char) ((s1 & 0x18) >> 3) | ((s2 & 0x1f) << 2) | ((s3 & 0x01) << 7);
+		*dest++ = (unsigned char) ((s3 & 0x1e) >> 1) | ((s4 & 0x0f) << 4);
+		*dest++ = (unsigned char) ((s4 & 0x10) >> 4) | ((s5 & 0x1f) << 1) | ((s6 & 0x03) << 6);
+		*dest++ = (unsigned char) ((s6 & 0x1c) >> 2);
+	} else if (size == 6) {
+		const unsigned char s0 = *src++;
+		const unsigned char s1 = *src++;
+		const unsigned char s2 = *src++;
+		const unsigned char s3 = *src++;
+		const unsigned char s4 = *src++;
+		const unsigned char s5 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x1f)) | ((s1 & 0x07) << 5);
+		*dest++ = (unsigned char) ((s1 & 0x18) >> 3) | ((s2 & 0x1f) << 2) | ((s3 & 0x01) << 7);
+		*dest++ = (unsigned char) ((s3 & 0x1e) >> 1) | ((s4 & 0x0f) << 4);
+		*dest++ = (unsigned char) ((s4 & 0x10) >> 4) | ((s5 & 0x1f) << 1);
+	} else if (size == 5) {
+		const unsigned char s0 = *src++;
+		const unsigned char s1 = *src++;
+		const unsigned char s2 = *src++;
+		const unsigned char s3 = *src++;
+		const unsigned char s4 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x1f)) | ((s1 & 0x07) << 5);
+		*dest++ = (unsigned char) ((s1 & 0x18) >> 3) | ((s2 & 0x1f) << 2) | ((s3 & 0x01) << 7);
+		*dest++ = (unsigned char) ((s3 & 0x1e) >> 1) | ((s4 & 0x0f) << 4);
+		*dest++ = (unsigned char) ((s4 & 0x10) >> 4);
+	} else if (size == 4) {
+		const unsigned char s0 = *src++;
+		const unsigned char s1 = *src++;
+		const unsigned char s2 = *src++;
+		const unsigned char s3 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x1f)) | ((s1 & 0x07) << 5);
+		*dest++ = (unsigned char) ((s1 & 0x18) >> 3) | ((s2 & 0x1f) << 2) | ((s3 & 0x01) << 7);
+		*dest++ = (unsigned char) ((s3 & 0x1e) >> 1);
+	} else if (size == 3) {
+		const unsigned char s0 = *src++;
+		const unsigned char s1 = *src++;
+		const unsigned char s2 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x1f)) | ((s1 & 0x07) << 5);
+		*dest++ = (unsigned char) ((s1 & 0x18) >> 3) | ((s2 & 0x1f) << 2);
+	} else if (size == 2) {
+		const unsigned char s0 = *src++;
+		const unsigned char s1 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x1f)) | ((s1 & 0x07) << 5);
+		*dest++ = (unsigned char) ((s1 & 0x18) >> 3);
+	} else if (size == 1) {
+		const unsigned char s0 = *src++;
+		*dest++ = (unsigned char) ((s0 & 0x1f));
+	}
+	 return dest;
+}
+
+}; // namespace chromaprint
+
+#endif
