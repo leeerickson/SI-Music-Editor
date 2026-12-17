@@ -50,6 +50,12 @@ const refDir = path.join(R, 'test', 'ref');
       for (let i = 0; i < res.beats.length; i++) if (res.beats[i] > 0.4) { const k = Math.round((res.beats[i] - 0.5) / (60 / 124)); assert.strictEqual(lay.count[i], (k % 8) + 1, `beat at ${res.beats[i]} counted ${lay.count[i]}`); }
     });
   }
+  await t('beats that sit 40 ms after the drums are moved back onto them', () => {
+    const late = []; for (let k = 0; k < 82; k++) late.push(0.5 + k * 60 / 124 + 0.04 + (k % 3 - 1) * 0.004);
+    const a = BC.alignToAttacks(late, BC.attackCurve(x)).beats;
+    let worst = 0; a.forEach((b, k) => { if (b > 4.3) worst = Math.max(worst, Math.abs(b - truth(k))); });
+    assert(worst < 0.012, 'worst ' + (worst * 1000).toFixed(1) + ' ms');
+  });
   // counts fixes on a plain map: 64 beats at 120 BPM, bars every 4 from beat 2
   const base = () => ({ beats: Array.from({ length: 64 }, (_, i) => 1 + i * 0.5), strength: Array(64).fill(0.9), isDown: Array.from({ length: 64 }, (_, i) => ((i - 2) % 4 === 0 ? 1 : 0)), meter: 4, anchors: Counts.anchorsFromBars(Array.from({ length: 64 }, (_, i) => ((i - 2) % 4 === 0 ? 1 : 0)), 4, 0) });
   await t('counts: pickup before the first 1, then 1..8', () => {

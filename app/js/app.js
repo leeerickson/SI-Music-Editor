@@ -6,7 +6,7 @@
   const api = window.sme;
   const TAPES = ['#F2C200', '#E8508A', '#19A7BC', '#45A852', '#F07B24', '#9A6BF7'];
   const ZOOMS = [1, 2, 4, 8, 16];
-  const CACHE_VERSION = 1;
+  const CACHE_VERSION = 2; // 2: beats lined up with the drum attacks (0.1.1)
 
   const S = {
     song: null,          // { name, path, hash, buffer, duration, peaks, peakRate }
@@ -129,7 +129,7 @@
     $('empty').hidden = true; $('editor').hidden = false; $('songBox').hidden = false; $('chips').hidden = false;
     $('songName').textContent = S.song.name.replace(/\.[^.]+$/, '');
     const b = S.song.buffer;
-    $('songMeta').textContent = `${fmt(S.song.duration, 0)} · ${(b.sampleRate / 1000).toFixed(1)} kHz · ${b.numberOfChannels === 1 ? 'mono' : 'stereo'}`;
+    $('songMeta').textContent = `${fmt(S.song.duration, 0)} · ${b.numberOfChannels === 1 ? 'mono' : 'stereo'}`;
     $('tLen').textContent = fmt(S.song.duration);
     $('note').hidden = !S.note; $('note').textContent = S.note;
     refresh();

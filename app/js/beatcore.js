@@ -305,6 +305,75 @@
     });
   }
 
+  /** Lines the beats up with the music's real attacks. The model can sit a steady 20-50 ms after the drum hits on
+   *  some mixes, so for every beat the strongest attack within +-70 ms is found, and each beat moves by the median of
+   *  those distances over the 17 beats around it (or of the whole song, where there are too few). A hi-hat or a fill only shifts one beat's own guess, never the
+   *  median, so the beats stay evenly spaced. */
+  function alignToAttacks(beats, curve, opts = {}) {
+    const { rise, hopSec } = curve, win = opts.win ?? 0.07, R = opts.radius ?? 8, need = opts.need ?? 5;
+    const r = Math.round(win / hopSec), offs = new Array(beats.length).fill(null);
+    for (let k = 0; k < beats.length; k++) {
+      const c = Math.round(beats[k] / hopSec); let bi = -1, bv = 0, sum = 0, cnt = 0;
+      for (let i = Math.max(4, c - r); i <= Math.min(rise.length - 1, c + r); i++) { sum += rise[i]; cnt++; if (rise[i] > bv) { bv = rise[i]; bi = i; } }
+      if (bi >= 0 && bv >= 3 && bv >= 4 * (sum / Math.max(1, cnt))) offs[k] = (bi - 1) * hopSec - beats[k]; // -1: the rise peaks a hop after it starts
+    }
+    // where a stretch has too few clear hits (a breakdown, a quiet verse), the song's own median is used: the
+    // model's lag is much the same all through a song
+    const all = offs.filter(v => v != null).sort((a, b) => a - b), global = all.length >= 8 ? all[all.length >> 1] : 0;
+    const shift = new Array(beats.length).fill(global);
+    for (let k = 0; k < beats.length; k++) {
+      const v = []; for (let j = Math.max(0, k - R); j <= Math.min(beats.length - 1, k + R); j++) if (offs[j] != null) v.push(offs[j]);
+      if (v.length < need) continue;
+      v.sort((a, b) => a - b); shift[k] = v[v.length >> 1];
+    }
+    return { beats: beats.map((t, k) => t + shift[k]), shift };
+  }
+
+  /** The kick drum's attack curve: energy below ~150 Hz (two 2nd-order low-pass filters), in dB, every 0.73 ms. */
+  function kickCurve(x, sr = SR) {
+    const fc = 150, w = 2 * Math.PI * fc / sr, al = Math.sin(w) / (2 * 0.7071), c = Math.cos(w);
+    const b0 = (1 - c) / 2, b1 = 1 - c, a0 = 1 + al, a1 = -2 * c, a2 = 1 - al;
+    const y = Float32Array.from(x);
+    for (let pass = 0; pass < 2; pass++) {
+      let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      for (let i = 0; i < y.length; i++) { const xi = y[i], yi = (b0 * xi + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2) / a0; x2 = x1; x1 = xi; y2 = y1; y1 = yi; y[i] = yi; }
+    }
+    const H = 16, n = Math.floor(y.length / H), db = new Float32Array(n);
+    // energy over a 4 ms window, hop 0.73 ms
+    const W = 6;
+    const e = new Float64Array(n); for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < H; j++) s += y[i * H + j] ** 2; e[i] = s / H; }
+    let acc = 0; for (let i = 0; i < n; i++) { acc += e[i]; if (i >= W) acc -= e[i - W]; db[i] = 10 * Math.log10(1e-12 + acc / Math.min(i + 1, W)); }
+    let mx = -200; for (let i = 0; i < n; i++) if (db[i] > mx) mx = db[i];
+    return { db, hopSec: H / sr, max: mx };
+  }
+
+  /** Puts beats on the kick drum: where a clear low-frequency attack (a rise of 9 dB or more from the quietest point in
+   *  the 40 ms before it, and within 30 dB of the song's loudest bass) starts within +-win of a beat, the beat moves to
+   *  where that rise starts. flags[i] = 1 for beats that moved. */
+  function snapToKicks(beats, kc, win = 0.04, flags) {
+    const { db, hopSec, max } = kc, back = Math.round(0.04 / hopSec), r = Math.round(win / hopSec);
+    return beats.map((t, k) => {
+      if (flags) flags[k] = 0;
+      const c = Math.round(t / hopSec);
+      let best = -1, bestRise = 0;
+      for (let i = Math.max(back, c - r); i <= Math.min(db.length - 1, c + r); i++) {
+        if (db[i] < max - 30) continue;
+        let lo = Infinity; for (let j = i - back; j < i; j++) if (db[j] < lo) lo = db[j];
+        const rise = db[i] - lo;
+        // prefer the attack nearest the beat when two are about as strong
+        const score = rise - Math.abs(i - c) * hopSec * 40;
+        if (rise >= 9 && score > bestRise) { bestRise = score; best = i; }
+      }
+      if (best < 0) return t;
+      // walk back to where the rise starts (half way up from the floor before it)
+      let lo = Infinity; for (let j = best - back; j < best; j++) if (db[j] < lo) lo = db[j];
+      const half = lo + (db[best] - lo) * 0.5;
+      let i = best; while (i > best - back && db[i - 1] > half) i--;
+      if (flags) flags[k] = 1;
+      return i * hopSec;
+    });
+  }
+
   /** Evens out beats that have no attack of their own (a held chord, a rest in the drums): each is put where its
    *  neighbours (+-4 beats, those on attacks counting more) say it should be. A beat on an attack stays where it is. */
   function smoothBeats(beats, onAttack, R = 4) {
@@ -312,8 +381,8 @@
     for (let i = 0; i < n; i++) {
       let sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
       for (let k = Math.max(0, i - R); k <= Math.min(n - 1, i + R); k++) {
-        if (k === i) continue;
-        const w = onAttack[k] ? 1 : 0.3;
+        // the beat itself counts too, so the first and last beats aren't thrown by extrapolating from one side
+        const w = k === i ? 1 : onAttack[k] ? 1 : 0.3;
         sw += w; sx += w * k; sy += w * beats[k]; sxx += w * k * k; sxy += w * k * beats[k];
       }
       const den = sw * sxx - sx * sx; if (sw < 2 || Math.abs(den) < 1e-9) continue;
@@ -323,5 +392,5 @@
     return out;
   }
 
-  return { SR, NFFT, HOP, FPS, NMELS, logMel, sigmoid, runChunked, peaks, estimatePeriod, trackBeats, trimSilence, findBars, phraseParity, onsetEnvelope, classicActivations, attackCurve, refineToOnsets, smoothBeats, makeFFT };
+  return { SR, NFFT, HOP, FPS, NMELS, logMel, sigmoid, runChunked, peaks, estimatePeriod, trackBeats, trimSilence, findBars, phraseParity, onsetEnvelope, classicActivations, attackCurve, refineToOnsets, kickCurve, snapToKicks, alignToAttacks, smoothBeats, makeFFT };
 }));

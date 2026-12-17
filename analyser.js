@@ -55,8 +55,13 @@ async function analyse(x, opts = {}, progress = () => {}) {
   beatsF = BC.trimSilence(beatsF, act, rms, period);
   // The model is accurate to about +-10 ms per beat; a local straight-line fit over +-4 beats takes most of that
   // jitter out while still following songs that speed up or slow down. (Snapping to attacks was tried and made it
-  // worse on drum loops: it catches hi-hats. Cuts are lined up on the real attack when they are made.)
-  const beats = BC.smoothBeats(beatsF.map(f => f / BC.FPS), beatsF.map(() => 0));
+  // worse on drum loops: it catches hi-hats.)
+  const smooth = b => BC.smoothBeats(b, b.map(() => 0));
+  // The model can also sit a steady 20-50 ms after the drum hits on some mixes (Lee's "Rodeo In Space": 40 ms), so
+  // the beats are then moved onto the real attacks by the median distance over 17 beats, and evened out again.
+  const curve = BC.attackCurve(x);
+  let beats = smooth(beatsF.map(f => f / BC.FPS));
+  for (let pass = 0; pass < 2; pass++) beats = smooth(BC.alignToAttacks(beats, curve).beats); // a second pass takes up what the first smoothing pulled back
   const strength = beatsF.map(f => act[Math.max(0, Math.min(act.length - 1, Math.round(f)))]);
   const bars = BC.findBars(beatsF, dact);
   const isDown = Array.from(bars.isDown);
