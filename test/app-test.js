@@ -82,7 +82,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   const runOn = c => { for (let i = 1; i < c.length; i++) if (c[i] !== c[i - 1] % 8 + 1) return `count ${i}: ${c[i - 1]} then ${c[i]}`; return ''; };
   const state = () => w.evaluate(() => { const S = window.SME; return { dur: S.song.duration, n: S.map.beats.length, joins: S.joins.length, segs: S.edit.segs.length, c: Array.from(S.lay.count), sel: S.sel, gaps: S.map.beats.slice(1).map((b, i) => b - S.map.beats[i]) }; });
   const even = st => { const g = st.gaps.slice(2, -2), med = g.slice().sort((a, b) => a - b)[g.length >> 1]; return Math.max(...g.map(v => Math.abs(v - med))); };
-  let orig;
+  let orig, kept;
   await t('dragging inside an eight selects the whole eight', async () => {
     await w.evaluate(() => { const S = window.SME; S.view.zoom = 2; S.view.start = 0; S.refresh(); });
     orig = await state();
@@ -151,6 +151,28 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(tail < 2000, 'ends faded out: ' + tail);
     await shot(w, '10-edited');
   });
+  await t('sections are found and can be renamed from the strip above the counts', async () => {
+    const n = await w.evaluate(() => window.SME.secList.length); assert(n >= 1);
+    await w.evaluate(() => document.querySelector('main').scrollTo(0, 0));
+    const box = await w.locator('#cv').boundingBox();
+    await w.evaluate(() => { const S = window.SME; S.view.zoom = 6; S.view.start = 0; S.refresh(); });
+    await w.mouse.click(box.x + box.width * 0.5, box.y + 10);
+    assert.strictEqual(await w.locator('#secMenu').isHidden(), false);
+    await shot(w, '11-section-menu');
+    await w.click('#secMenu button[data-name="Bridge"]');
+    const names = await w.evaluate(() => window.SME.secList.map(x => x.label));
+    assert(names.includes('Bridge'), names.join());
+    await w.click('#btnUndo'); assert.strictEqual(await w.evaluate(() => window.SME.secList.length), n);
+  });
+  await t('fit to a length makes an edit close to the time, on the beat', async () => {
+    await w.fill('#fitTime', '0:30'); await w.click('#fitGo');
+    const st = await state(), opts = await w.evaluate(() => window.SME.fitOptions().map(o => [o.length, o.about]));
+    assert(opts.length >= 1); assert(Math.abs(st.dur - 30) < 4, 'length ' + st.dur + ' ' + JSON.stringify(opts));
+    assert.strictEqual(runOn(st.c), ''); assert(even(st) < 0.03);
+    assert(await w.locator('#fitList .fit-opt').count() >= 1);
+    await shot(w, '12-fit');
+    kept = await w.evaluate(() => JSON.stringify(window.SME.edit));
+  });
   await app.close();
   await t('reopening the song uses the saved mapping (no wait)', async () => {
     app = await launch(); w = await app.firstWindow(); await w.waitForSelector('#drop');
@@ -158,8 +180,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.evaluate(f => window.SME.open(f), song);
     await w.waitForFunction(() => window.SME.map && !document.getElementById('editor').hidden, null, { timeout: 30000 });
     assert(Date.now() - t0 < 4000, 'took ' + (Date.now() - t0) + ' ms');
-    assert.strictEqual(await w.evaluate(() => window.SME.edit.segs.length), 2, 'the edit was kept');
-    assert.strictEqual(await w.evaluate(() => window.SME.edit.fadeOut > 0), true);
+    assert.strictEqual(await w.evaluate(() => JSON.stringify(window.SME.edit)), kept, 'the edit was kept');
     await app.close();
   });
   await t('no page errors', () => assert.deepStrictEqual(errors, []));

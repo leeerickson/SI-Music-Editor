@@ -135,16 +135,21 @@
 
   /** Harmony and tempo of the 8 beats before and after each join of an edit, against how much the song itself
    *  changes from one 8-count to the next. Returns [{ t, keyA, keyB, sim, tempo (ratio), clash, jump }]. */
+  const limits = new WeakMap();   // chroma -> the song's own 8-to-8 limit (it's the same for every edit)
   function checkJoins(src, cr, edit) {
-    const B = src.beats, P = Counts.layout(src).P, o = Edit.offsets(edit);
+    const B = src.beats, P = src.meter === 3 ? 6 : 8, o = Edit.offsets(edit);
     const idx = t => { let lo = 0, hi = B.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (B[m] < t - 1e-6) lo = m + 1; else hi = m; } return lo; };
     // what's normal for this song: the harmony from one 8 to the next
-    const norm = [];
     const W = 2 * P;   // two 8-counts each side
+    const cached = limits.get(cr);
+    if (cached && cached.beats === B) var limit = cached.limit; else {
+    const norm = [];
     for (let i = W; i + W <= B.length; i += P) norm.push(corr(sum(cr, i - W, i), sum(cr, i, i + W)));
     norm.sort((a, b) => a - b);
     const low = norm.length ? norm[Math.floor(norm.length * 0.1)] : 0.5;
-    const limit = Math.min(0.55, low - 0.05);
+    limit = Math.min(0.55, low - 0.05);
+    limits.set(cr, { beats: B, limit });
+    }
     const ibi = (a, b) => { a = Math.max(1, a); b = Math.min(B.length - 1, b); return b > a ? (B[b] - B[a]) / (b - a) : 0; };
     const out = [];
     for (let k = 1; k < edit.segs.length; k++) {

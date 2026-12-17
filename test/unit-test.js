@@ -7,6 +7,7 @@ const BC = require(path.join(R, 'app', 'js', 'beatcore.js'));
 const Counts = require(path.join(R, 'app', 'js', 'counts.js'));
 const Edit = require(path.join(R, 'app', 'js', 'edit.js'));
 const Keys = require(path.join(R, 'app', 'js', 'keys.js'));
+const Sections = require(path.join(R, 'app', 'js', 'sections.js'));
 const { analyse } = require(path.join(R, 'analyser.js'));
 let pass = 0, fail = 0;
 async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name); } catch (e) { fail++; console.log('FAIL', name, '\n     ', e.message); } }
@@ -181,6 +182,42 @@ const refDir = path.join(R, 'test', 'ref');
     const cr = new Float32Array(96 * 12).fill(1);
     const c = Keys.checkJoins(map, cr, Edit.cut(Edit.whole(t0 + 1), beats[24], beats[56]))[0];
     assert(c.jump && c.tempo < 1, JSON.stringify(c));
+  });
+
+  // ---------- sections and fit to a length ----------
+  // intro (2 eights, quiet), verse (4, Am F C G), chorus (4, loud, F G C C), verse, chorus, outro (2, quiet)
+  const sSong = (() => {
+    const sr = 22050, plan = [['i', 2], ['v', 4], ['c', 4], ['v', 4], ['c', 4], ['o', 2]], nb = plan.reduce((s, p) => s + p[1], 0) * 8;
+    const dur = 1 + nb * 0.5 + 1, x = new Float32Array(Math.round(dur * sr));
+    const chords = { i: [[0, 4, 7]], v: [[9, 12, 16], [5, 9, 12], [0, 4, 7], [7, 11, 14]], c: [[5, 9, 12], [7, 11, 14], [0, 4, 7], [0, 4, 7]], o: [[0, 4, 7]] };
+    const loud = { i: 0.03, v: 0.06, c: 0.12, o: 0.03 };
+    let b = 0, seed = 3; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5);
+    for (const [k, n] of plan) for (let e = 0; e < n * 8; e++, b++) {
+      const ch = chords[k][Math.floor(e / 4) % chords[k].length], s0 = Math.round((1 + b * 0.5) * sr);
+      for (let i = 0; i < 0.5 * sr; i++) { let v = 0; for (const p of ch) v += Math.sin(2 * Math.PI * 220 * Math.pow(2, p / 12) * (s0 + i) / sr); x[s0 + i] += loud[k] * v; }
+      if (k === 'c' || k === 'v') for (let i = 0; i < 0.1 * sr; i++) { const t = i / sr; x[s0 + i] += (k === 'c' ? 0.5 : 0.3) * Math.sin(2 * Math.PI * (50 + 70 * Math.exp(-t * 30)) * t) * Math.exp(-t * 25) + 0.05 * rnd() * Math.exp(-t * 80); }
+    }
+    const beats = Array.from({ length: nb }, (_, i) => 1 + i * 0.5);
+    const map = { beats, strength: beats.map(() => 1), isDown: beats.map((_, i) => (i % 4 ? 0 : 1)), meter: 4, anchors: [0] };
+    return { sr, dur, map, cr: Keys.chroma([x], sr, beats), en: Sections.energy([x], sr, beats) };
+  })();
+  await t('sections: intro, verse, chorus, verse, chorus, outro are found', () => {
+    const secs = Sections.detect(sSong.map, sSong.cr, sSong.en), L = Sections.list(sSong.map, secs);
+    const at = L.map(s => `${s.label}@${s.a / 8}`).join(' ');
+    assert.strictEqual(at, 'Intro@0 Verse@2 Chorus@6 Verse@10 Chorus@14 Outro@18', at);
+    assert.deepStrictEqual(L.map(s => s.name), ['Intro', 'Verse 1', 'Chorus 1', 'Verse 2', 'Chorus 2', 'Outro']);
+  });
+  await t('fit to a length: close to the time, whole sections or eights, the ending kept, joins checked', () => {
+    const secs = Sections.detect(sSong.map, sSong.cr, sSong.en);
+    for (const target of [60, 50, 45, 100]) {
+      const res = Sections.fit(sSong.map, sSong.cr, secs, sSong.dur, target);
+      assert(res.length, 'answers for ' + target);
+      const r = res[0]; assert(Math.abs(r.length - target) <= 4.5, `${target}: ${r.length} (${r.about})`);
+      assert(!r.bad, r.about);
+      const d = Edit.deriveMap(sSong.map, r.edit, sSong.dur); evenly(d.map.beats); runOk(counted(d.map), 0);
+    }
+    const r = Sections.fit(sSong.map, sSong.cr, secs, sSong.dur, 50)[0];
+    assert(/takes out (Verse [12] and Chorus [12]|Chorus 1 and Verse 2)/.test(r.about) && /own ending/.test(r.about), r.about);
   });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

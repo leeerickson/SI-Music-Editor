@@ -107,6 +107,15 @@
       </div>
     </div>
 
+    <div class="panel fitp">
+      <div class="panel-head"><h3>Fit to a length</h3></div>
+      <div class="fit-row">
+        <label class="fit-in">Run time <input type="text" id="fitTime" class="mono" placeholder="2:30" spellcheck="false"></label>
+        <button class="btn primary" id="fitGo" title="Make the edit: whole sections and 8-counts, on the beat, keeping the key">Make it fit</button>
+        <span id="fitInfo" class="muted"></span>
+      </div>
+      <div class="fit-list" id="fitList"></div>
+    </div>
     <div class="row two">
       <div class="panel fixes">
         <div class="panel-head"><h3>Check the counts</h3></div>
@@ -147,9 +156,11 @@
     </div>
   </section>
 </main>
+<div class="menu" id="secMenu" hidden></div>
 <script src="js/counts.js"></script>
 <script src="js/edit.js"></script>
 <script src="js/keys.js"></script>
+<script src="js/sections.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
