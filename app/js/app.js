@@ -87,8 +87,7 @@
       const f = await api.readSong(file);
       audio();
       // decode at the file's own sample rate, so a saved edit keeps it (playback resamples on the fly)
-      const rate = Edit.sampleRateOf(new Uint8Array(f.bytes)) || ctx.sampleRate;
-      const src = await new OfflineAudioContext(1, 1, rate).decodeAudioData(f.bytes.slice(0));
+      const src = await decodeAt(f.bytes, Edit.sampleRateOf(new Uint8Array(f.bytes)));
       const srcCh = []; for (let c = 0; c < src.numberOfChannels; c++) srcCh.push(src.getChannelData(c));
       S.song = { name: f.name, path: f.path, hash: f.hash, src, srcCh, buffer: src, duration: src.duration };
       S.edit = Edit.whole(src.duration); S.mode = null;
@@ -105,6 +104,17 @@
       hideBusy(); alertNote(`Couldn't open ${file.split(/[\\/]/).pop()}: ${e.message}`);
       if (!S.song) { $('empty').hidden = false; }
     }
+  }
+  /** Decode at the given rate (a second AudioContext at that rate); the playback context's rate if that fails. */
+  async function decodeAt(bytes, rate) {
+    if (rate && rate !== audio().sampleRate) {
+      let c = null;
+      try {
+        c = new AudioContext({ sampleRate: rate });
+        return await Promise.race([c.decodeAudioData(bytes.slice(0)), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 60000))]);
+      } catch (_) { /* fall back below */ } finally { if (c) c.close().catch(() => {}); }
+    }
+    return ctx.decodeAudioData(bytes.slice(0));
   }
   async function analyse(engine) {
     showBusy('Mapping the beats', 0, 'Listening to the song');
