@@ -34,6 +34,12 @@ async function fetchFake(url, opts = {}) {
     return json({ resultCount: 1, results: term.includes('rodeo') ? [SONG] : [] });
   }
   if (u.host === 'api.song.link') return json(ODESLI);
+  if (u.host === 'lrclib.net') {
+    const lrc = { id: 42, trackName: 'Rodeo In Space', artistName: 'The Test Band', albumName: 'Made Up', duration: 40, instrumental: false,
+      plainLyrics: 'Up in the sky\nWe ride tonight', syncedLyrics: '[00:02.00] Up in the sky\n[00:06.00] We ride tonight\n[00:10.00] Count it in\n[00:20.00] Round we go\n[00:30.00] Space rodeo\n[00:38.00]' };
+    if (u.pathname === '/api/get') return /rodeo/i.test(u.searchParams.get('track_name')) && /test band/i.test(u.searchParams.get('artist_name')) ? json(lrc) : json({ code: 404, name: 'TrackNotFound' }, 404);
+    if (u.pathname === '/api/search') return json(/rodeo/i.test(u.searchParams.get('track_name') || u.searchParams.get('q') || '') ? [{ ...lrc, id: 43, duration: 200 }, lrc] : []);
+  }
   return json({ error: 'not found' }, 404);
 }
 module.exports = fetchFake;

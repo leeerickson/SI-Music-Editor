@@ -10,7 +10,7 @@ const Keys = require(path.join(R, 'app', 'js', 'keys.js'));
 const Sections = require(path.join(R, 'app', 'js', 'sections.js'));
 const { analyse } = require(path.join(R, 'analyser.js'));
 let pass = 0, fail = 0;
-async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name); } catch (e) { fail++; console.log('FAIL', name, '\n     ', e.message); } }
+async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name); } catch (e) { fail++; console.log('FAIL', name, '\n     ', e.message); if (process.env.GITHUB_ACTIONS) console.log(`::error title=${name.replace(/[:,\n]/g, ' ')}::${String(e.message).replace(/\r?\n/g, '%0A').slice(0, 900)}`); } }
 function wav(f) {
   const b = fs.readFileSync(f); let o = 12, data;
   while (o < b.length) { const id = b.toString('ascii', o, o + 4), sz = b.readUInt32LE(o + 4); if (id === 'data') data = b.subarray(o + 8, o + 8 + sz); o += 8 + sz + (sz & 1); }
@@ -271,6 +271,33 @@ const refDir = path.join(R, 'test', 'ref');
     assert(fixed.every(Number.isFinite) && verbed.every(Number.isFinite), 'finite output');
     let d = 0; for (let i = 0; i < sr; i++) d += Math.abs(fixed[i] - x[i]); assert(d / sr > 1e-3, 'Audio Fixer changes the sound');
     let tail = 0; for (let i = sr + 2000; i < sr + 20000; i++) tail = Math.max(tail, Math.abs(verbed[i])); assert(tail > 1e-3, 'Mid Verb rings on after the music stops: ' + tail);
+  });
+  await t('lyrics: LRC parsed, lines placed on the counts and carried through a cut and a repeat; LRCLIB lookup', async () => {
+    const Lyrics = require(path.join(R, 'app', 'js', 'lyrics.js'));
+    const L = Lyrics.parse('[ar: Someone]\n[offset:+500]\n[00:04.50]Second\n[00:01.00][00:08.00]Chorus line\n[00:12.25]<00:12.25>Word <00:12.80>timed\nno stamp');
+    assert.deepStrictEqual(L.map(l => [l.t, l.text]), [[0.5, 'Chorus line'], [4, 'Second'], [7.5, 'Chorus line'], [11.75, 'Word timed']]);
+    // a steady 120 BPM song: beat every 0.5 s from 0, counts of 8 = 4 s
+    const beats = []; for (let i = 0; i < 64; i++) beats.push(i * 0.5);
+    const map = { meter: 4, beats, strength: beats.map(() => 1), isDown: beats.map((_, i) => i % 4 === 0), anchors: [0] };
+    const whole = Edit.whole(32);
+    let p = Lyrics.place(L, map, whole, 0, 32);
+    assert.deepStrictEqual(p.map(q => [q.eight, q.count]), [[1, 2], [2, 1], [2, 8], [3, 8]]);
+    // cut the 2nd eight (4..8 s): "Second" goes, later lines move 4 s earlier
+    const cut = { segs: [{ t0: 0, t1: 4 }, { t0: 8, t1: 32 }], fadeOut: 0 };
+    p = Lyrics.place(L, map, cut, 0, 32);
+    assert.deepStrictEqual(p.map(q => q.text), ['Chorus line', 'Word timed']); assert(Math.abs(p[1].t - 7.75) < 1e-9);
+    // repeat the first eight: its line shows twice
+    p = Lyrics.place(L, map, { segs: [{ t0: 0, t1: 4 }, { t0: 0, t1: 32 }], fadeOut: 0 }, 0, 32);
+    assert.strictEqual(p.filter(q => q.text === 'Chorus line').length, 3);
+    // shift: the recording starts 1 s later than the one the lyrics were timed to
+    assert.strictEqual(Lyrics.place(L, map, whole, 1, 32)[1].t, 5);
+    assert(/8 #2, count 1\s+Second/.test(Lyrics.asText(Lyrics.place(L, map, whole, 0, 32))));
+    const Links = require(path.join(R, 'songlinks.js')); Links.setFetch(require('./fake-net.js'));
+    const exact = await Links.lyrics({ artist: 'The Test Band', title: 'Rodeo In Space', seconds: 40 });
+    assert.strictEqual(exact.id, 42); assert(/We ride tonight/.test(exact.synced));
+    const searched = await Links.lyrics({ artist: '', title: 'Rodeo In Space', seconds: 41 });
+    assert.strictEqual(searched.id, 42, 'the search result closest in length');
+    assert.strictEqual((await Links.lyrics({ artist: 'X', title: 'Nothing like it', seconds: 100 })).none, true);
   });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

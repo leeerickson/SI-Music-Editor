@@ -178,3 +178,14 @@ main{flex:1; min-height:0; overflow:auto; position:relative}
 .fx-sl output{font-size:12px; color:var(--muted); text-align:right}
 #fxCompare.held{border-color:var(--accent); background:rgba(143,137,255,.14)}
 @media (max-width:1100px){.fx-grid{grid-template-columns:1fr}}
+
+/* Lyrics */
+.lyrp .panel-head .muted{margin-left:10px}
+.lyr-info:empty{display:none}
+.lyr-info{margin-bottom:8px; font-size:12px}
+.lyr-list{column-width:330px; column-gap:16px; max-height:340px; overflow:auto}
+.lyr-line{break-inside:avoid; width:100%; margin-bottom:2px; display:grid; grid-template-columns:118px 1fr; gap:10px; align-items:baseline; text-align:left; padding:4px 8px; border:0; border-radius:6px; background:none; color:inherit; font-size:13px; cursor:pointer}
+.lyr-line:hover{background:rgba(255,255,255,.05)}
+.lyr-line.now{background:rgba(143,137,255,.16); color:#fff}
+.lyr-line .at{font-family:"JetBrains Mono",monospace; font-size:11.5px; color:var(--muted)}
+.lyr-plain{white-space:pre-wrap; font-size:13px; line-height:1.55; max-height:320px; overflow:auto}

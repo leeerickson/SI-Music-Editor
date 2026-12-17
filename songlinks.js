@@ -115,6 +115,26 @@ async function whereToBuy({ artist, title, url, seconds }) {
     explicit: !!(store && store.explicit), page: found && found.page || '', links, notes,
   };
 }
+// ---------- lyrics (LRCLIB, https://lrclib.net: free, open, often timed to the music) ----------
+const LRCLIB = 'https://lrclib.net/api';
+const lrcPick = r => r && { id: r.id, title: r.trackName, artist: r.artistName, album: r.albumName, duration: r.duration, instrumental: !!r.instrumental, synced: r.syncedLyrics || '', plain: r.plainLyrics || '' };
+/** Lyrics for a song: the exact match first (artist, title, length), then the closest search result, timed ones first. */
+async function lyrics({ artist, title, album, seconds }) {
+  if (!title) return { none: true };
+  const q = { track_name: title, artist_name: artist || '' };
+  if (album) q.album_name = album;
+  if (seconds) q.duration = String(Math.round(seconds));
+  if (artist && seconds) {
+    try { const r = await getJSON(`${LRCLIB}/get?${new URLSearchParams(q)}`); if (r && r.id && (r.syncedLyrics || r.plainLyrics || r.instrumental)) return lrcPick(r); }
+    catch (e) { if (e.status !== 404) throw e; }
+  }
+  const list = await getJSON(`${LRCLIB}/search?${new URLSearchParams(artist ? { track_name: title, artist_name: artist } : { q: title })}`) || [];
+  const nt = norm(title), na = norm(artist);
+  const score = r => (norm(r.trackName) === nt ? 3 : 0) + (na && norm(r.artistName) === na ? 3 : 0) + (r.syncedLyrics ? 2 : r.plainLyrics ? 1 : 0)
+    - (seconds && r.duration ? Math.min(3, Math.abs(r.duration - seconds) / 4) : 0);
+  const best = list.filter(r => r.syncedLyrics || r.plainLyrics).sort((a, b) => score(b) - score(a))[0];
+  return best && score(best) >= 3 ? lrcPick(best) : { none: true };
+}
 const isSpotify = s => /^https:\/\/(open|play)\.spotify\.com\/(intl-[a-z]+\/)?track\/[A-Za-z0-9]+/.test(String(s).trim());
 
-module.exports = { setFetch, identify, requestLink, linkStatus, itunes, bestMatch, odesli, searchLinks, whereToBuy, isSpotify, norm };
+module.exports = { lyrics, setFetch, identify, requestLink, linkStatus, itunes, bestMatch, odesli, searchLinks, whereToBuy, isSpotify, norm };

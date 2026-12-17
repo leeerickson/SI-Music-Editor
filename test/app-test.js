@@ -5,14 +5,27 @@ const { _electron: electron } = require('playwright');
 const path = require('path'), fs = require('fs'), os = require('os'), assert = require('assert');
 const R = path.join(__dirname, '..');
 let pass = 0, fail = 0;
-async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name); } catch (e) { fail++; console.log('FAIL', name, '\n     ', e.message); } }
+async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name); } catch (e) { fail++; console.log('FAIL', name, '\n     ', e.message); if (process.env.GITHUB_ACTIONS) console.log(`::error title=${name.replace(/[:,\n]/g, ' ')}::${String(e.message).replace(/\r?\n/g, '%0A').slice(0, 900)}`); } }
 (async () => {
   const song = path.join(R, 'test', 'ref', 'ref.wav');
   if (!fs.existsSync(song)) require('child_process').execFileSync(process.execPath, [path.join(R, 'build', 'get-model.js'), '--ref'], { stdio: 'inherit' });
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'sme-test-'));
   const shots = process.env.SME_SHOTS; if (shots) fs.mkdirSync(shots, { recursive: true });
   const shot = async (w, name) => { if (shots) await w.screenshot({ path: path.join(shots, name + '.png') }); };
-  const launch = () => electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1', SME_FAKE_NET: path.join(__dirname, 'fake-net.js'), SME_ACOUSTID_CLIENT: 'test-client' } });
+  const launch = () => electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1', SME_FAKE_NET: path.join(__dirname, 'fake-net.js'), SME_ACOUSTID_CLIENT: 'test-client', SME_NO_SPLASH: '1' } });
+  await t('start-up splash shows, then hands over to the editor', async () => {
+    const a = await electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1' } });
+    await a.firstWindow();
+    let first = null;
+    for (let i = 0; i < 50 && !first; i++) { first = a.windows().find(x => /splash\.html$/.test(x.url())); if (!first) await new Promise(r => setTimeout(r, 100)); }
+    assert(first, 'a splash window opened: ' + a.windows().map(x => x.url()).join(', '));
+    await first.waitForLoadState('domcontentloaded');
+    if (shots) { await first.evaluate(() => window.step('effects')); await first.screenshot({ path: path.join(shots, '00-splash.png') }); }
+    for (let i = 0; i < 100; i++) { const ws = a.windows(); if (ws.length === 1 && /index\.html$/.test(ws[0].url())) break; await new Promise(r => setTimeout(r, 200)); }
+    const ws = a.windows(); assert.deepStrictEqual(ws.map(x => x.url().split('/').pop()), ['index.html'], 'only the editor is left');
+    assert(await a.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), 'editor visible');
+    await a.close();
+  });
   let app = await launch(), w = await app.firstWindow();
   const errors = []; w.on('pageerror', e => errors.push(e.message));
   await w.setViewportSize({ width: 1360, height: 900 });
@@ -210,6 +223,22 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.waitForFunction(() => /Spotify/.test(document.getElementById('findOut').textContent) && !/Not this one/.test(document.getElementById('findOut').textContent), null, { timeout: 10000 });
     assert.strictEqual(await w.evaluate(() => window.SME.found.title), 'Rodeo In Space');
   });
+  await t('lyrics: found song brings its timed lyrics from LRCLIB, shown on the counts; Later moves them', async () => {
+    await w.waitForFunction(() => document.querySelectorAll('.lyr-line').length > 0, null, { timeout: 10000 });
+    const n = await w.locator('.lyr-line').count(); assert.strictEqual(n, 5, 'five sung lines, minus any cut ones? ' + n);
+    const first = await w.evaluate(() => window.SME.lyrPlaced.filter(p => p.text).map(p => [p.text, p.eight, p.count]));
+    assert(first.every(([, e, c]) => e >= 1 && c >= 1 && c <= 8), JSON.stringify(first));
+    const t0 = await w.evaluate(() => window.SME.lyrPlaced[0].t);
+    await w.click('#lyrLater', { modifiers: ['Shift'] });
+    assert(Math.abs(await w.evaluate(() => window.SME.lyrPlaced[0].t) - t0 - 1) < 1e-6, 'moved a second later');
+    assert(/later by 1\.0 s/.test(await w.locator('#lyrShiftInfo').innerText()));
+    await w.click('#lyrEarlier', { modifiers: ['Shift'] });
+    await w.locator('.lyr-line').first().click(); await w.waitForTimeout(400);
+    assert(await w.locator('.lyr-line.now').count() === 1, 'the playing line is lit'); await w.evaluate(() => window.SME.stop());
+    await w.evaluate(() => { const S = window.SME; S.view.zoom = 3; S.view.start = 0; S.refresh(); document.querySelector('main').scrollTo(0, 0); });
+    await shot(w, '15-lyrics-on-counts');
+    await w.evaluate(() => document.querySelector('#lyrPanel').scrollIntoView()); await shot(w, '16-lyrics-panel');
+  });
   await t('Audio Fixer and Mid Verb: a preset turns the Fixer on, heard live, and the saved song has them in', async () => {
     await w.evaluate(() => document.querySelector('.fxp').scrollIntoView());
     assert.strictEqual(await w.locator('#fxFixerOn').isChecked(), false, 'off until the teacher turns them on');
@@ -247,6 +276,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert.strictEqual(await w.evaluate(() => JSON.stringify(window.SME.edit)), kept, 'the edit was kept');
     assert(/Rodeo In Space/.test(await w.locator('#findOut').innerText()), 'the found song was kept');
     assert.strictEqual(await w.evaluate(() => window.SME.fx.fixer.preset), 'hiphop', 'the effect settings were kept');
+    assert(await w.locator('.lyr-line').count() > 0, 'the lyrics were kept');
     await app.close();
   });
   await t('no page errors', () => assert.deepStrictEqual(errors, []));

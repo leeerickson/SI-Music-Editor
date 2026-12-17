@@ -9,17 +9,59 @@ const AUDIO_EXT = ['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'aif', 'ai
 let win = null, analyser = null;
 const cacheDir = () => { const d = path.join(app.getPath('userData'), 'songs'); fs.mkdirSync(d, { recursive: true }); return d; };
 
+// Startup splash, as in Recital Show Player: a small window that says the app is opening and which part it's on,
+// until the editor says it's ready (25 seconds at most, so a problem can never leave the app invisible).
+let splash = null, mainShown = false, splashAt = null;
+function createSplash() {
+  if (process.env.SME_NO_SPLASH === '1' || process.env.SME_HIDDEN) return;
+  splash = new BrowserWindow({ width: 560, height: 280, frame: false, resizable: false, maximizable: false, fullscreenable: false, center: true, show: false,
+    backgroundColor: '#0E1119', title: pkg.productName, icon: path.join(__dirname, 'app', 'icon.png'),
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  splash.once('ready-to-show', () => { if (splash && !mainShown) splash.show(); });
+  splash.webContents.once('did-finish-load', () => {
+    if (!splash || splash.isDestroyed()) return;
+    splash.webContents.executeJavaScript(`window.version(${JSON.stringify(`${pkg.version} · ${buildInfo()}`)})`).catch(() => {});
+    if (splashAt) splashStep(splashAt.id, splashAt.detail, true);
+  });
+  splash.on('closed', () => { splash = null; });
+  splash.loadFile(path.join(__dirname, 'app', 'splash.html')).catch(() => {});
+}
+function splashStep(id, detail, again) {
+  if (!again) splashAt = { id, detail };
+  if (!splash || splash.isDestroyed() || splash.webContents.isLoading()) return;
+  splash.webContents.executeJavaScript(`window.step(${JSON.stringify(String(id))}, ${JSON.stringify(detail ? String(detail).slice(0, 80) : '')})`).catch(() => {});
+}
+function showMain() {
+  if (mainShown || !win || win.isDestroyed()) return;
+  mainShown = true;
+  if (!process.env.SME_HIDDEN) win.show();
+  const s = splash; splash = null;
+  if (s && !s.isDestroyed()) setTimeout(() => { if (!s.isDestroyed()) s.close(); }, 350); // a moment, so it doesn't flicker
+}
+ipcMain.on('boot:step', (e, id, detail) => { if (win && e.sender === win.webContents) splashStep(id, detail); });
+ipcMain.on('boot:done', e => {
+  if (!win || e.sender !== win.webContents) return;
+  splashStep('beat'); getAnalyser(); // start the beat finder's process now, so the first song opens sooner
+  setTimeout(() => { splashStep('ready'); setTimeout(showMain, 250); }, 150);
+});
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1360, height: 860, minWidth: 980, minHeight: 620, backgroundColor: '#0E1119', show: false,
     title: pkg.productName, icon: path.join(__dirname, 'app', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
+  createSplash();
+  mainShown = false;
+  const fallback = setTimeout(showMain, 25000);
+  win.webContents.once('did-start-loading', () => splashStep('ui'));
+  win.webContents.on('render-process-gone', () => showMain());
   win.loadFile(path.join(__dirname, 'app', 'index.html'));
-  win.once('ready-to-show', () => { if (!process.env.SME_HIDDEN) win.show(); });
+  // without a splash (tests, or a window opened again on macOS) the window shows as soon as it can
+  win.once('ready-to-show', () => { if (!splash) showMain(); });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', e => e.preventDefault());
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => { clearTimeout(fallback); win = null; });
 }
 
 const send = (ch, ...a) => { if (win && !win.isDestroyed()) win.webContents.send(ch, ...a); };
@@ -166,6 +208,7 @@ ipcMain.handle('id:linkStatus', safe(async () => {
 }));
 ipcMain.handle('id:setUser', (_e, key) => { const s = settings(); key = String(key || '').trim(); if (key && !/^[A-Za-z0-9_-]{6,64}$/.test(key)) return { error: 'That doesn\'t look like an AcoustID key.' }; if (key) { s.acoustidUser = key; s.acoustidLinked = true; } else { delete s.acoustidUser; s.acoustidLinked = false; } saveSettings(s); return { ok: true }; });
 ipcMain.handle('links:find', safe(q => Links.whereToBuy(q || {})));
+ipcMain.handle('lyrics:find', safe(q => Links.lyrics(q || {})));
 ipcMain.handle('links:open', (_e, url) => { if (/^https:\/\//.test(String(url))) openOut(url); });
 // The effect modules (SI-VST-Plugins WebAssembly builds) shipped in app/modules
 ipcMain.handle('fx:module', (_e, file) => { if (!/^si-[a-z-]+\.wasm$/.test(String(file))) throw new Error('not a module'); return fs.readFileSync(path.join(__dirname, 'app', 'modules', file)); });

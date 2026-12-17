@@ -4,7 +4,7 @@ A music editor for dance teachers. Open a song, see it in counts of 8, highlight
 
 Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Workbook, SI Class Player, SI Storage, SI Screensaver).
 
-## What works now (0.7)
+## What works now (0.8)
 
 - **Beat mapping** with [Beat This!](https://github.com/CPJKU/beat_this) (ISMIR 2024, MIT licence), run inside the app with onnxruntime-web; no internet needed. A simpler onset-based beat finder takes over if the model can't run.
 - **Counts of 8** drawn on the waveform, each 8 in its own colour, the 1s as tall lines. 3/4 songs are counted in 6s. A short bar restarts the count at the next bar.
@@ -24,7 +24,10 @@ Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Work
 
 - **Polish the sound** with **SI Audio Fixer** and **SI Mid Verb**, the Broadcast plugins from [SI-VST-Plugins](https://github.com/leeerickson/SI-VST-Plugins) built as WebAssembly modules (`app/modules`, run by `app/js/si-module-worklet.js`, the same modules as Recital Show Player and SI Class Player). Presets for kinds of music and speakers, six simple Fixer controls (Weight, Depth, Air, Glue, Clean, Level), Mid Verb Amount and Length, and "Hold for the original". Heard live while playing; the saved song is rendered through them at its own sample rate, with the reverb's ring-out and a look-ahead limiter at -1 dB (`app/js/effects.js`). Off until the teacher turns them on; kept per song.
 
-Next: lyrics (on the computer, placed on the 8-counts), MP3 export.
+- **Lyrics on the counts:** once a song is identified or named, its lyrics come from [LRCLIB](https://lrclib.net) (free and open; timed lyrics where they exist). Each line is drawn where it starts on the counts and listed as "Eight 3 · 5"; lines follow the edits (cut lines go, repeated lines show twice), Earlier/Later nudges them for a recording that starts at a different point, click a line to play from it, and the counts sheet lists them (`app/js/lyrics.js`).
+- **Start-up splash** like Recital Show Player's, showing each step while the editor, effects and beat finder load.
+
+Next: MP3 export.
 
 ## Development
 

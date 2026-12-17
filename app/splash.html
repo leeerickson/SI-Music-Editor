@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self'">
+<title>SI Music Editor</title>
+<style>
+@font-face{font-family:"Archivo"; src:url("fonts/archivo.woff2") format("woff2"); font-weight:100 900; font-stretch:62% 125%}
+@font-face{font-family:"Inter"; src:url("fonts/inter.woff2") format("woff2"); font-weight:100 900}
+:root{--bg:#0E1119; --card:#151a26; --line:#262c3b; --text:#eef0f6; --muted:#8a91a6; --t1:#F2C200; --t2:#E8508A; --t3:#19A7BC; --ok:#45A852}
+*{box-sizing:border-box; margin:0}
+html,body{height:100%; background:var(--bg); color:var(--text); font:13px/1.35 "Inter",system-ui,sans-serif; overflow:hidden; user-select:none; cursor:default}
+body{-webkit-app-region:drag; border:1px solid var(--line); border-radius:10px; padding:26px 30px 20px; display:flex; flex-direction:column;
+  background:radial-gradient(420px 260px at 100% 0%, rgba(232,80,138,.16), transparent 70%), radial-gradient(380px 240px at 0% 100%, rgba(25,167,188,.14), transparent 70%), var(--bg)}
+.brand{display:flex; align-items:center; gap:14px}
+.mark{display:grid; gap:5px}
+.mark span{display:block; width:36px; height:8px; border-radius:2px; transform:rotate(-6deg)}
+.mark span:nth-child(1){background:var(--t1)} .mark span:nth-child(2){background:var(--t2); margin-left:6px} .mark span:nth-child(3){background:var(--t3)}
+h1{font:850 26px/1.05 "Archivo",system-ui,sans-serif; font-stretch:118%; letter-spacing:-.01em}
+.ver{color:var(--muted); font-size:12px; margin-top:3px}
+.steps{list-style:none; padding:0; margin:22px 0 0; display:grid; grid-template-columns:1fr 1fr; grid-template-rows:repeat(3,auto); grid-auto-flow:column; gap:5px 18px; flex:1; align-content:start}
+.steps li{display:flex; align-items:center; gap:8px; color:#4c5368; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.steps li i{flex:none; width:14px; height:14px; border-radius:50%; border:1.5px solid currentColor; display:grid; place-items:center; font-style:normal; font-size:9px; font-weight:800}
+.steps li.done{color:var(--muted)} .steps li.done i{background:var(--ok); border-color:var(--ok); color:#06120a}
+.steps li.done i::before{content:"✓"}
+.steps li.now{color:var(--text); font-weight:600} .steps li.now i{border-color:var(--t1); border-top-color:transparent; animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.status{display:flex; justify-content:space-between; gap:12px; margin-top:12px; font-size:12px}
+#what{color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+#pct{color:var(--muted); font-variant-numeric:tabular-nums}
+.bar{height:6px; margin-top:7px; border-radius:99px; background:#1e2433; overflow:hidden}
+.fill{height:100%; width:0; border-radius:99px; background:linear-gradient(90deg,var(--t3),var(--t2) 60%,var(--t1)); transition:width .35s ease}
+@media (prefers-reduced-motion: reduce){ .fill{transition:none} .steps li.now i{animation:none} }
+</style></head>
+<body>
+  <div class="brand"><div class="mark" aria-hidden="true"><span></span><span></span><span></span></div>
+    <div><h1>SI Music Editor</h1><div class="ver" id="ver">Opening…</div></div></div>
+  <ul class="steps" id="steps"></ul>
+  <div class="status" role="status" aria-live="polite"><span id="what">Starting up</span><span id="pct">0%</span></div>
+  <div class="bar"><div class="fill" id="fill"></div></div>
+<script>
+  // The main process calls window.step(id, detail) as each part of the app opens. The list is fixed, so the bar is honest.
+  const STEPS = [
+    ['start', 'Starting up'], ['ui', 'Loading the editor'], ['effects', 'Loading the effects'],
+    ['beat', 'Getting the beat finder ready'], ['ready', 'Ready']
+  ];
+  const ul = document.getElementById('steps');
+  STEPS.forEach(([id, text]) => { const li = document.createElement('li'); li.dataset.id = id; li.innerHTML = '<i></i><span></span>'; li.lastChild.textContent = text; ul.appendChild(li); });
+  let at = -1;
+  window.step = (id, detail) => {
+    const i = STEPS.findIndex(s => s[0] === id); if (i < 0 || i < at) return;
+    at = i;
+    [...ul.children].forEach((li, k) => { li.className = k < i || id === 'ready' ? 'done' : k === i ? 'now' : ''; });
+    const pct = id === 'ready' ? 100 : Math.round(i / (STEPS.length - 1) * 100);
+    document.getElementById('fill').style.width = pct + '%';
+    document.getElementById('pct').textContent = pct + '%';
+    document.getElementById('what').textContent = STEPS[i][1] + (detail ? ': ' + detail : '');
+  };
+  window.version = v => { document.getElementById('ver').textContent = 'Version ' + v; };
+  window.step('start');
+</script>
+</body></html>

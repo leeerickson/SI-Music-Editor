@@ -102,7 +102,7 @@
       const src = await decodeAt(f.bytes, Edit.sampleRateOf(new Uint8Array(f.bytes)));
       const srcCh = []; for (let c = 0; c < src.numberOfChannels; c++) srcCh.push(src.getChannelData(c));
       S.song = { name: f.name, path: f.path, hash: f.hash, src, srcCh, buffer: src, duration: src.duration };
-      S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); S.fx = Effects.tidy(null);
+      S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); S.fx = Effects.tidy(null); S.lyrics = null; S.lyrPlaced = [];
       const cached = await api.cacheGet(f.hash);
       if (cached && cached.version === CACHE_VERSION && cached.map) {
         S.srcMap = cached.map; S.detected = cached.detected || cached.map; S.engine = cached.engine; S.note = cached.note || '';
@@ -110,11 +110,12 @@
         if (Array.isArray(cached.sections) && cached.sections.length) S.sections = cached.sections;
         if (cached.found) S.found = cached.found;
         if (cached.fx) S.fx = Effects.tidy(cached.fx);
+        if (cached.lyrics) S.lyrics = cached.lyrics;
       } else await analyse();
       S.undo = []; S.redo = []; S.pick = -1; S.sel = null; playFrom = 0;
       rebuild();
       S.view.start = Math.max(0, (S.map.beats[S.map.anchors[0]] || 0) - 0.4);
-      showEditor(); showFound(); findInfo(''); fxApply(false);
+      showEditor(); showFound(); findInfo(''); fxApply(false); showLyrics();
     } catch (e) {
       hideBusy(); alertNote(`Couldn't open ${file.split(/[\\/]/).pop()}: ${e.message}`);
       if (!S.song) { $('empty').hidden = false; }
@@ -143,7 +144,7 @@
     S.detected = Counts.clone(S.srcMap);
     await save();
   }
-  const save = () => S.song && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, found: S.found, fx: S.fx, name: S.song.name });
+  const save = () => S.song && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, found: S.found, fx: S.fx, lyrics: S.lyrics, name: S.song.name });
 
   /** Make the edited song from the song and the edit: its beat map, its audio, its waveform. */
   let renderedFor = null;
@@ -172,6 +173,7 @@
       S.song.duration = S.song.buffer.duration;
       buildPeaks();
     }
+    placeLyrics(); if (S.lyrics) showLyrics();
     if (S.pick >= S.map.beats.length) S.pick = -1;
   }
 
@@ -386,6 +388,7 @@
     if (r.error) { findInfo(`<b>Couldn't look it up:</b> ${esc(r.error)}`); return; }
     S.found = { ...r, matches: (matches || []).slice(0, 4) }; save();
     findInfo(''); showFound();
+    if (r.title) findLyrics({ artist: r.artist, title: r.title, seconds: S.song.src.duration });
   }
   function findTyped() {
     const v = $('findQ').value.trim(); if (!v) return;
@@ -410,6 +413,47 @@
       if (b.dataset.alt) { const m = f.matches[+b.dataset.alt]; findLinks({ artist: m.artist, title: m.title, seconds: S.song.src.duration }, [m, ...f.matches.filter(x => x !== m)]); }
     };
   }
+
+  // ---------- lyrics (LRCLIB), placed on the counts ----------
+  async function findLyrics(q) {
+    $('lyrPanel').hidden = false; $('lyrInfo').textContent = 'Looking for the lyrics…'; $('lyrList').innerHTML = '';
+    const r = await api.findLyrics(q);
+    if (r.error) { $('lyrInfo').innerHTML = `<b>Couldn't get the lyrics:</b> ${esc(r.error)}`; return; }
+    if (r.none) { S.lyrics = { none: true, title: q.title }; save(); showLyrics(); return; }
+    S.lyrics = { ...r, lines: Lyrics.parse(r.synced), shift: 0 }; save();
+    placeLyrics(); showLyrics(); draw();
+  }
+  function placeLyrics() {
+    S.lyrPlaced = S.lyrics && S.lyrics.lines && S.lyrics.lines.length && S.srcMap ? Lyrics.place(S.lyrics.lines, S.srcMap, S.edit, S.lyrics.shift || 0, S.song.src.duration) : [];
+  }
+  let lyrNow = -1;
+  function showLyrics() {
+    const L = S.lyrics, panel = $('lyrPanel');
+    panel.hidden = !L; if (!L) return;
+    const shift = L.shift || 0;
+    $('lyrSrc').textContent = L.none ? '' : `${L.artist} – ${L.title}, from LRCLIB`;
+    $('lyrShiftInfo').textContent = shift ? `moved ${shift > 0 ? 'later' : 'earlier'} by ${Math.abs(shift).toFixed(1)} s` : '';
+    const timed = L.lines && L.lines.length;
+    $('lyrEarlier').hidden = $('lyrLater').hidden = !timed;
+    if (L.none) { $('lyrInfo').innerHTML = `<b>No lyrics found</b> for “${esc(L.title)}” in LRCLIB.`; $('lyrList').innerHTML = ''; return; }
+    if (L.instrumental) { $('lyrInfo').textContent = 'LRCLIB lists this song as instrumental.'; $('lyrList').innerHTML = ''; return; }
+    if (!timed) { $('lyrInfo').textContent = 'These lyrics aren\'t timed, so they can\'t be placed on the counts.'; $('lyrList').innerHTML = `<div class="lyr-plain">${esc(L.plain)}</div>`; return; }
+    const off = L.duration && Math.abs(L.duration - S.song.src.duration) > 2;
+    $('lyrInfo').innerHTML = (off ? `<b>This recording is ${Math.abs(L.duration - S.song.src.duration).toFixed(0)} s ${L.duration > S.song.src.duration ? 'shorter' : 'longer'} than the one the lyrics were timed to</b>, so the lines may sit early or late: play a line and use Earlier or Later. ` : '')
+      + 'Each line is shown on the count it starts on. Click a line to play from it.';
+    $('lyrList').innerHTML = S.lyrPlaced.map((p, i) => p.text ? `<button class="lyr-line" data-i="${i}"><span class="at">${p.eight ? `Eight ${p.eight} · ${p.count}` : Lyrics.fmt(p.t)}</span><span>${esc(p.text)}</span></button>` : '').join('');
+    lyrNow = -1;
+  }
+  function lyricsTick(t) {
+    if (!S.lyrPlaced || !S.lyrPlaced.length) return;
+    let i = -1; for (let k = 0; k < S.lyrPlaced.length && S.lyrPlaced[k].t <= t + 0.05; k++) i = k;
+    if (i === lyrNow) return; lyrNow = i;
+    document.querySelectorAll('.lyr-line.now').forEach(b => b.classList.remove('now'));
+    const b = i >= 0 && document.querySelector(`.lyr-line[data-i="${i}"]`); if (b) b.classList.add('now');
+  }
+  $('lyrList').onclick = e => { const b = e.target.closest('.lyr-line'); if (b) { const p = S.lyrPlaced[+b.dataset.i]; play(Math.max(0, p.t - 0.3)); } };
+  const nudge = dir => e => { if (!S.lyrics) return; S.lyrics.shift = Math.round(((S.lyrics.shift || 0) + dir * (e.shiftKey ? 1 : 0.1)) * 10) / 10; save(); placeLyrics(); showLyrics(); draw(); };
+  $('lyrEarlier').onclick = nudge(-1); $('lyrLater').onclick = nudge(1);
 
   function fxApply(store = true) {
     if (!S.fx) return;
@@ -575,7 +619,7 @@
     if (!S.song || !S.map || $('editor').hidden) return;
     viewClamp();
     drawLane(); drawOverview();
-    const t = now(); $('tNow').textContent = fmt(t);
+    const t = now(); $('tNow').textContent = fmt(t); lyricsTick(t);
     const i = Math.max(0, Counts.nearestBeat(S.map, t + 0.0001) - (S.map.beats[Counts.nearestBeat(S.map, t + 0.0001)] > t + 0.02 ? 1 : 0));
     const before = t < S.map.beats[0] - 0.1;
     $('nowEight').textContent = before ? `The counting starts at ${fmt(S.map.beats[S.map.anchors[0]] ?? S.map.beats[0])}` : phraseName(i);
@@ -656,6 +700,23 @@
         g.strokeStyle = '#fff'; g.lineWidth = 2 * d; g.beginPath(); g.arc(xi, numY - 6 * d, 14 * d, 0, Math.PI * 2); g.stroke();
         g.setLineDash([4 * d, 4 * d]); g.beginPath(); g.moveTo(xi, waveTop); g.lineTo(xi, H); g.stroke(); g.setLineDash([]);
       }
+    }
+    // lyrics: each line where it starts
+    if (S.lyrPlaced && S.lyrPlaced.length && !dense) {
+      g.font = `600 ${11.5 * d}px Inter, sans-serif`; g.textAlign = 'left'; g.textBaseline = 'middle';
+      const ly = waveTop + 10 * d, P = S.lyrPlaced;
+      for (let k = 0; k < P.length; k++) {
+        const p = P[k]; if (!p.text) continue;
+        const xa = x(p.t), xn = k + 1 < P.length ? x(P[k + 1].t) : W;
+        if (xn < 0 || xa > W) continue;
+        const room = xn - xa - 8 * d; if (room < 24 * d) continue;
+        let txt = p.text; while (txt.length > 3 && g.measureText(txt).width > room - 12 * d) txt = txt.slice(0, -2);
+        if (txt !== p.text) txt = txt.replace(/\s*\S?$/, '') + '…';
+        const w = g.measureText(txt).width + 10 * d;
+        g.fillStyle = 'rgba(14,16,24,.78)'; g.fillRect(xa, ly - 8 * d, w, 16 * d);
+        g.fillStyle = '#F5D76E'; g.fillRect(xa, ly - 8 * d, 2 * d, 16 * d); g.fillStyle = '#F3F4FA'; g.fillText(txt, xa + 6 * d, ly);
+      }
+      g.textAlign = 'center'; g.textBaseline = 'alphabetic';
     }
     // joins: where two pieces of the song meet
     for (let q = 0; q < S.joins.length; q++) {
@@ -814,7 +875,7 @@
   $('findId').onclick = identifySong; $('findGo').onclick = findTyped; $('findQ').onkeydown = e => { if (e.key === 'Enter') findTyped(); };
   $('fitGo').onclick = makeFit; $('fitTime').onkeydown = e => { if (e.key === 'Enter') makeFit(); }; $('edTry').onclick = edits.another; $('edHear').onclick = hearJoin; $('btnSave').onclick = saveSong;
   $('chkSnap').onchange = () => { if (S.sel && S.map) S.sel = snapSel(S.sel.a, S.sel.b); refresh(); };
-  async function exportCounts() { if (!S.map) return; await api.saveText(S.song.name.replace(/\.[^.]+$/, '') + ' counts.txt', Counts.asText(S.map, S.song.name)); }
+  async function exportCounts() { if (!S.map) return; await api.saveText(S.song.name.replace(/\.[^.]+$/, '') + ' counts.txt', Counts.asText(S.map, S.song.name) + (S.lyrPlaced && S.lyrPlaced.length ? `\n\nLyrics (${S.lyrics.artist} – ${S.lyrics.title}, LRCLIB)\n${Lyrics.asText(S.lyrPlaced)}\n` : '')); }
   document.addEventListener('keydown', e => {
     if (e.target.matches('input[type=text],textarea')) return;
     if (e.code === 'Space') { e.preventDefault(); $('btnPlay').click(); }
@@ -842,6 +903,12 @@
     'zoom-in': () => zoom(-1), 'zoom-out': () => zoom(1), 'zoom-all': zoomAll,
   }[cmd] || (() => {}))());
   api.onOpenFile(open);
+  // start-up: load the effect modules while the splash screen shows, then tell the main process the editor is ready
+  (async () => {
+    api.bootStep('effects');
+    try { await fxModules(); } catch (e) { fxError = e.message; }
+    api.bootDone();
+  })();
   const drop = $('drop');
   window.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
   window.addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
@@ -849,5 +916,5 @@
   window.addEventListener('resize', draw);
   S.fingerprintSong = fingerprintSong; S.findLinks = findLinks; S.showFound = showFound;
   S.sec = sec; S.makeFit = makeFit; S.useFit = useFit; S.secRuns = secRuns; S.fitOptions = () => fitOptions;
-  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.fxReady = () => fxReady; S.fxApply = fxApply; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
+  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.findLyrics = findLyrics; S.fxReady = () => fxReady; S.fxApply = fxApply; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
 })();
