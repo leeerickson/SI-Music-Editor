@@ -164,6 +164,26 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(names.includes('Bridge'), names.join());
     await w.click('#btnUndo'); assert.strictEqual(await w.evaluate(() => window.SME.secList.length), n);
   });
+  await t('dragging a section by its flag moves it; dragging the flag edge moves where it starts', async () => {
+    await w.evaluate(() => { const S = window.SME; S.edits.original(); S.view.zoom = 6; S.view.start = 0; S.refresh(); document.querySelector('main').scrollTo(0, 0); });
+    const info = await w.evaluate(() => { const S = window.SME; return { runs: S.secRuns(), n: S.map.beats.length, B: S.map.beats, dur: S.song.duration, secs: S.secList.map(x => [x.label, x.a]) }; });
+    assert(info.runs.length >= 2, JSON.stringify(info.secs));
+    const box = await w.locator('#cv').boundingBox(), X = tt => box.x + tt / info.dur * box.width;
+    // edge: move the start of the second section one eight later
+    const r1 = info.runs[1], a0 = info.B[r1.a];
+    await w.mouse.move(X(a0) + 2, box.y + 10); await w.mouse.down(); await w.mouse.move(X(info.B[r1.a + 8]) + 3, box.y + 10, { steps: 8 }); await w.mouse.up();
+    const after = await w.evaluate(() => window.SME.secList.map(x => x.a));
+    assert.strictEqual(after[1], r1.a + 8, JSON.stringify(after));
+    await w.click('#btnUndo');
+    // block: drag the second section to the very end of the song
+    const runs = await w.evaluate(() => window.SME.secRuns()), r = runs[1], mid = (info.B[r.a] + (r.b < info.n ? info.B[r.b] : info.dur)) / 2;
+    await w.mouse.move(X(mid), box.y + 10); await w.mouse.down(); const last = runs[runs.length - 1]; await w.mouse.move(X(info.B[last.a]) + 2, box.y + 10, { steps: 10 });
+    await shot(w, '11b-drag-section'); await w.mouse.up();
+    const st = await state();
+    assert(Math.abs(st.dur - info.dur) < 0.002); assert.strictEqual(runOn(st.c), ''); assert(st.joins >= 1, 'joins ' + st.joins);
+    assert.strictEqual(await w.evaluate(() => { const S = window.SME, rs = S.secRuns(); return rs[rs.length - 2].k; }), r.k, 'the section now comes just before the last one');
+    await w.click('#btnUndo');
+  });
   await t('fit to a length makes an edit close to the time, on the beat', async () => {
     await w.fill('#fitTime', '0:30'); await w.click('#fitGo');
     const st = await state(), opts = await w.evaluate(() => window.SME.fitOptions().map(o => [o.length, o.about]));

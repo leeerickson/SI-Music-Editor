@@ -299,6 +299,13 @@
       const label = S.secList[Math.max(0, S.secList.findIndex((x, q) => x.a <= a && (q + 1 >= S.secList.length || S.secList[q + 1].a > a)))].label;
       applySections(list => list.concat([{ t, label }]), 'new section');
     },
+    moveStart: (k, i) => {   // section k now starts at edited beat i (within its neighbours, in the song's own time)
+      const si = S.srcIndex[i]; if (si == null || k <= 0) return;
+      const prev = S.secList[k - 1], cur = S.secList[k], next = S.secList[k + 1];
+      if (si <= prev.a || (next && si >= next.a) || si === cur.a) { flash('A section can only start between the sections next to it.'); return; }
+      const t = S.srcMap.beats[si], old = cur.t0;
+      applySections(list => { const it = list.find(x => Math.abs(x.t - old) < 0.01); if (it) it.t = t; else list.push({ t, label: cur.label }); return list; }, `move the start of ${cur.name}`);
+    },
     joinBefore: k => { if (k <= 0) return; const t = S.secList[k].t0; applySections(list => list.filter(x => Math.abs(x.t - t) > 0.01 || x.t === 0), 'join sections'); },
     select: run => { S.sel = { a: run.a, b: run.b - 1 }; S.mode = null; refresh(); },
     redetect: () => applySections(() => Sections.detect(S.srcMap, S.chroma, Sections.energy(S.song.srcCh, S.song.src.sampleRate, S.srcMap.beats)), 'find the sections again'),
@@ -532,8 +539,12 @@
       g.fillStyle = col; g.beginPath(); g.moveTo(xj - 6 * d, H); g.lineTo(xj, H - 8 * d); g.lineTo(xj + 6 * d, H); g.fill();
       g.font = `600 ${10.5 * d}px Inter, sans-serif`; g.textAlign = 'left'; g.fillText(ck.clash ? 'JOIN · KEY CHANGE?' : ck.jump ? 'JOIN · TEMPO?' : 'JOIN', xj + 8 * d, H - 3 * d); g.textAlign = 'center';
     }
-    if (S.mode === 'move' && moveHover >= 0) {
-      const xm = moveHover < B.length ? x(B[moveHover]) : x(S.song.duration);
+    if (secDrag && secDrag.moved) {
+      const r = secDrag.run; g.fillStyle = 'rgba(143,137,255,.16)'; g.fillRect(x(runT0(r)), band, x(runT1(r)) - x(runT0(r)), H - band);
+    }
+    const dropIdx = secDrag && secDrag.moved ? secDrag.to : S.mode === 'move' ? moveHover : -1;
+    if (dropIdx >= 0) {
+      const xm = dropIdx < B.length ? x(dropIdx === 0 ? 0 : B[dropIdx]) : x(S.song.duration);
       g.fillStyle = '#8F89FF'; g.fillRect(xm - 2 * d, band, 4 * d, H - band);
       g.beginPath(); g.moveTo(xm - 8 * d, band); g.lineTo(xm + 8 * d, band); g.lineTo(xm, band + 10 * d); g.fill();
     }
@@ -567,7 +578,22 @@
   }
 
   // ---------- mouse ----------
-  let hover = -1, drag = null, moveHover = -1;
+  let hover = -1, drag = null, moveHover = -1, secDrag = null;
+  const runT0 = r => (r.a === 0 ? 0 : S.map.beats[r.a]), runT1 = r => (r.b < S.map.beats.length ? S.map.beats[r.b] : S.song.duration);
+  /** Where a dragged section would go: before the nearest section start, or before the nearest 1 if that's much closer. */
+  function secDropAt(t) {
+    const B = S.map.beats, starts = secRuns().map(r => r.a).concat([B.length]);
+    let best = -1, bd = Infinity;
+    for (const i of starts) { const ti = i < B.length ? (i === 0 ? 0 : B[i]) : S.song.duration, dd = Math.abs(ti - t); if (dd < bd) { bd = dd; best = i; } }
+    const one = dropAt(t), tOne = one < B.length ? B[one] : S.song.duration;
+    if (Math.abs(tOne - t) < bd * 0.4) best = one;
+    const r = secDrag && secDrag.run; if (r && best > r.a && best < r.b) return -1;   // inside itself: no move
+    return best;
+  }
+  /** A section's new start while its flag is dragged: the nearest 1 (or beat) inside the song's neighbouring sections. */
+  function edgeTarget(t) {
+    const i = dropAt(t); return i >= S.map.beats.length ? -1 : i;
+  }
   /** Whole counts of 8 around beats a..b (when "Whole eights" is on). */
   function snapSel(a, b) {
     if (!$('chkSnap').checked) return { a, b };
@@ -580,6 +606,14 @@
   const cellAt = t => { const B = S.map.beats; let i = Counts.nearestBeat(S.map, t); if (B[i] > t && i > 0) i--; return Math.max(0, i); };
   cv.addEventListener('mousemove', e => {
     if (!S.map) return;
+    if (secDrag) {
+      if (Math.abs(e.clientX - secDrag.x) > 5) secDrag.moved = true;
+      if (secDrag.moved) { const to = secDrag.edge ? edgeTarget(timeAt(e)) : secDropAt(timeAt(e)); if (to !== secDrag.to) { secDrag.to = to; draw(); } }
+      return;
+    }
+    const top = e.clientY - cv.getBoundingClientRect().top < 24;
+    if (top) { const t = timeAt(e), run = secRuns().find(r => runT0(r) <= t && runT1(r) > t); const edge = run && run.a > 0 && Math.abs((t - runT0(run)) * cv.getBoundingClientRect().width / span()) < 8; cv.style.cursor = edge ? 'ew-resize' : 'grab'; }
+    else cv.style.cursor = '';
     if (S.mode === 'move') { const m = dropAt(timeAt(e)); if (m !== moveHover) { moveHover = m; draw(); } return; }
     if (drag) {
       const c = cellAt(timeAt(e));
@@ -593,13 +627,24 @@
     if (!S.map || e.button !== 0) return;
     if (S.mode === 'move') { const i = dropAt(timeAt(e)); moveHover = -1; edits.moveTo(i); return; }
     if (e.clientY - cv.getBoundingClientRect().top < 24) {
-      const t = timeAt(e), run = secRuns().find(r => (r.a === 0 ? 0 : S.map.beats[r.a]) <= t && (r.b < S.map.beats.length ? S.map.beats[r.b] : S.song.duration) > t);
-      if (run) secMenu(run, e.clientX, e.clientY + 8);
+      const t = timeAt(e), runs = secRuns(), run = runs.find(r => runT0(r) <= t && runT1(r) > t);
+      if (!run) return;
+      // near a flag (the left edge of a section): drag it to change where the section starts; elsewhere: drag the section
+      const pxPerSec = cv.getBoundingClientRect().width / span(), nearEdge = run.a > 0 && Math.abs((t - runT0(run)) * pxPerSec) < 8 && S.secList[run.k] && S.srcIndex[run.a] === S.secList[run.k].a;
+      secDrag = { run, x: e.clientX, y: e.clientY, moved: false, edge: nearEdge, to: -1 };
       return;
     }
     drag = { cell: cellAt(timeAt(e)), x: e.clientX, moved: false };
   });
   window.addEventListener('mouseup', e => {
+    if (secDrag) {
+      const d = secDrag; secDrag = null; draw();
+      if (!d.moved) { secMenu(d.run, d.x, d.y + 8); return; }
+      if (d.to < 0) return;
+      if (d.edge) sec.moveStart(d.run.k, d.to);
+      else { S.sel = { a: d.run.a, b: d.run.b - 1 }; edits.moveTo(d.to); }
+      return;
+    }
     if (!drag) return; const d = drag; drag = null;
     if (d.moved) { refresh(); return; }
     const i = Counts.nearestBeat(S.map, timeAt(e));

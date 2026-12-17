@@ -4,7 +4,7 @@ A music editor for dance teachers. Open a song, see it in counts of 8, highlight
 
 Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Workbook, SI Class Player, SI Storage, SI Screensaver).
 
-## What works now (0.4)
+## What works now (0.5)
 
 - **Beat mapping** with [Beat This!](https://github.com/CPJKU/beat_this) (ISMIR 2024, MIT licence), run inside the app with onnxruntime-web; no internet needed. A simpler onset-based beat finder takes over if the model can't run.
 - **Counts of 8** drawn on the waveform, each 8 in its own colour, the 1s as tall lines. 3/4 songs are counted in 6s. A short bar restarts the count at the next bar.
@@ -15,7 +15,7 @@ Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Work
 - **Save edited song** as a 24-bit WAV at the song's own sample rate (Ctrl S).
 - **Keys** (`app/js/keys.js`): the key of every 8-count (chroma with tuning correction, Krumhansl-Kessler profiles, named only when the music is clear about it), the song's key, and the places where the song changes key. Every join is checked: the harmony of the two 8-counts before it against the two after it (compared with how much the song itself changes from one 8 to the next) and the tempo on both sides. A join that would sound like a sudden key change or tempo jump is marked, and **Try another spot** (T) moves it a few 8-counts earlier or later, cutting the same amount, to where both sides match.
 - **Whole song** view (Ctrl 0), and zoom from one 8 to 32.
-- **Sections** (`app/js/sections.js`): the song is split into sections of whole 8-counts where the harmony, loudness and bass change, sections that sound alike are grouped, and they're named (Intro, Verse, Chorus, Bridge, Break, Instrumental, Outro). Click a section in the strip above the counts to rename it, select it (then cut, move or repeat it), start a new section at the picked beat, or join it with the one before. Names are kept per song and carried through edits.
+- **Sections** (`app/js/sections.js`): the song is split into sections of whole 8-counts where the harmony, loudness and bass change, sections that sound alike are grouped, and they're named (Intro, Verse, Chorus, Bridge, Break, Instrumental, Outro). Drag a section by its flag in the strip above the counts to move it (it lands before another section or on a 1), or drag the left edge of a flag to change where that section starts. Click a section to rename it, select it (then cut, move or repeat it), start a new section at the picked beat, or join it with the one before. Names are kept per song and carried through edits.
 - **Fit to a length:** type a run time and the app offers up to four edits that come close: whole sections taken out (or a chorus played again for a longer time), 8-counts trimmed from a long section, and the song's own ending kept or a fade-out on an 8. Every join is on the beat and checked for key and tempo.
 
 Next: MP3 export, finding a song to buy from a Spotify link, then Audio Fixer and Mid Verb.
