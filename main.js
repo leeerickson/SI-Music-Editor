@@ -167,6 +167,8 @@ ipcMain.handle('id:linkStatus', safe(async () => {
 ipcMain.handle('id:setUser', (_e, key) => { const s = settings(); key = String(key || '').trim(); if (key && !/^[A-Za-z0-9_-]{6,64}$/.test(key)) return { error: 'That doesn\'t look like an AcoustID key.' }; if (key) { s.acoustidUser = key; s.acoustidLinked = true; } else { delete s.acoustidUser; s.acoustidLinked = false; } saveSettings(s); return { ok: true }; });
 ipcMain.handle('links:find', safe(q => Links.whereToBuy(q || {})));
 ipcMain.handle('links:open', (_e, url) => { if (/^https:\/\//.test(String(url))) openOut(url); });
+// The effect modules (SI-VST-Plugins WebAssembly builds) shipped in app/modules
+ipcMain.handle('fx:module', (_e, file) => { if (!/^si-[a-z-]+\.wasm$/.test(String(file))) throw new Error('not a module'); return fs.readFileSync(path.join(__dirname, 'app', 'modules', file)); });
 ipcMain.handle('app:info', () => ({ version: pkg.version, build: buildInfo(), platform: process.platform }));
 
 app.whenReady().then(() => {

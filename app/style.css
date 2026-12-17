@@ -163,3 +163,18 @@ main{flex:1; min-height:0; overflow:auto; position:relative}
 .find-links .grp:first-child{margin-left:0}
 .find-alt{margin-top:8px; font-size:12px; color:var(--muted)}
 .find-alt button{margin:0 4px}
+
+/* Polish the sound */
+.fxp .panel-head .muted{margin-right:10px}
+.fx-grid{display:grid; grid-template-columns:3fr 2fr; gap:12px}
+.fx-card{border:1px solid var(--line); border-radius:10px; padding:12px 14px}
+.fx-card.off .fx-sliders{opacity:.45}
+.fx-top{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+.fx-top select{padding:6px 9px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:inherit; font-size:13px}
+.fx-desc{margin:8px 0 10px; font-size:12px; min-height:1em}
+.fx-sliders{display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px 18px}
+.fx-sl{display:grid; grid-template-columns:62px 1fr 40px; align-items:center; gap:8px; font-size:13px}
+.fx-sl input{width:100%}
+.fx-sl output{font-size:12px; color:var(--muted); text-align:right}
+#fxCompare.held{border-color:var(--accent); background:rgba(143,137,255,.14)}
+@media (max-width:1100px){.fx-grid{grid-template-columns:1fr}}

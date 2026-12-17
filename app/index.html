@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: data:; font-src 'self'; connect-src 'self' blob: data:; worker-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: data:; font-src 'self'; connect-src 'self' blob: data:; worker-src 'self'">
 <title>SI Music Editor</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -18,6 +18,8 @@
 <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
 <symbol id="i-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></symbol>
 <symbol id="i-circle-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></symbol>
+<symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11 3l1.9 5.1L18 10l-5.1 1.9L11 17l-1.9-5.1L4 10l5.1-1.9z" /><path d="M19 14v5" /><path d="M21.5 16.5h-5" /></symbol>
+<symbol id="i-waves" viewBox="0 0 24 24"><path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1" /><path d="M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1" /><path d="M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1" /></symbol>
 <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></symbol>
 <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></symbol>
 <symbol id="i-arrow-right-left" viewBox="0 0 24 24"><path d="m16 3 4 4-4 4" /><path d="M20 7H4" /><path d="m8 21-4-4 4-4" /><path d="M4 17h16" /></symbol>
@@ -154,6 +156,25 @@
         <div class="tempo" id="tempoInfo"></div>
       </div>
     </div>
+    <div class="panel fxp">
+      <div class="panel-head"><h3>Polish the sound</h3><div class="spacer"></div>
+        <span class="muted" id="fxInfo">Heard while playing, and put into the saved song.</span>
+        <button class="btn small" id="fxCompare" title="Hold to hear the song without the effects">Hold for the original</button>
+      </div>
+      <div class="fx-grid">
+        <div class="fx-card" id="fxFixer">
+          <div class="fx-top"><label class="toggle"><input type="checkbox" id="fxFixerOn"><span><svg><use href="#i-sparkles"/></svg>SI Audio Fixer</span></label>
+            <select id="fxPreset" title="Starting points for different music and speakers"></select></div>
+          <p class="muted fx-desc" id="fxPresetDesc"></p>
+          <div class="fx-sliders" id="fxFixerSliders"></div>
+        </div>
+        <div class="fx-card" id="fxVerb">
+          <div class="fx-top"><label class="toggle"><input type="checkbox" id="fxVerbOn"><span><svg><use href="#i-waves"/></svg>SI Mid Verb</span></label></div>
+          <p class="muted fx-desc">A little room sound, for dry studio tracks and edits that need smoothing over.</p>
+          <div class="fx-sliders" id="fxVerbSliders"></div>
+        </div>
+      </div>
+    </div>
     <div class="panel findp">
       <div class="panel-head"><h3>Find this song</h3><div class="spacer"></div><span class="muted">Only a fingerprint and the song's name are sent, never the music.</span></div>
       <div class="find-row">
@@ -173,6 +194,7 @@
 <script src="js/keys.js"></script>
 <script src="js/sections.js"></script>
 <script src="js/chromaprint.js"></script>
+<script src="js/effects.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

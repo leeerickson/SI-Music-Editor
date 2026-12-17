@@ -34,6 +34,10 @@
   window.SME = S; // for tests
 
   // ---------- audio ----------
+  // ---------- Audio Fixer and Mid Verb (js/effects.js) ----------
+  const WORKLET = new URL('js/si-module-worklet.js', location.href).href;
+  let fxMods = null, fxLive = null, fxReady = null, fxError = '';
+  const fxModules = () => fxMods || (fxMods = Effects.load(async f => new Uint8Array(await api.fxModule(f))));
   let ctx = null, src = null, musicGain = null, clickGain = null, playAt = 0, playFrom = 0, playing = false, clickTimer = 0, nextClick = 0;
   const clicks = {};
   function audio() {
@@ -47,6 +51,8 @@
       return b;
     };
     clicks.one = make(1760, 0.09, 0.9); clicks.five = make(1320, 0.07, 0.6); clicks.beat = make(990, 0.05, 0.45);
+    fxReady = fxModules().then(m => Effects.chain(ctx, m, S.fx, WORKLET)).then(c => { fxLive = c; c.output.connect(musicGain); c.apply(S.fx); return c; })
+      .catch(e => { fxError = e.message; fxShow(); return null; });
     return ctx;
   }
   const now = () => playing ? playFrom + (ctx.currentTime - playAt) : playFrom;
@@ -55,7 +61,8 @@
     audio(); stop(true);
     if (ctx.state === 'suspended') ctx.resume();
     if (from >= S.song.duration - 0.05) from = 0;
-    src = ctx.createBufferSource(); src.buffer = S.song.buffer; src.connect(musicGain);
+    src = ctx.createBufferSource(); src.buffer = S.song.buffer;
+    if (fxLive) { fxLive.reset(); src.connect(fxLive.input); } else src.connect(musicGain);
     playAt = ctx.currentTime + 0.03; playFrom = from; src.start(playAt, from);
     src.onended = () => { if (src && playing && now() >= S.song.duration - 0.1) { stop(); playFrom = 0; draw(); } };
     playing = true; nextClick = S.map ? Counts.nearestBeat(S.map, from - 0.001) : 0;
@@ -95,18 +102,19 @@
       const src = await decodeAt(f.bytes, Edit.sampleRateOf(new Uint8Array(f.bytes)));
       const srcCh = []; for (let c = 0; c < src.numberOfChannels; c++) srcCh.push(src.getChannelData(c));
       S.song = { name: f.name, path: f.path, hash: f.hash, src, srcCh, buffer: src, duration: src.duration };
-      S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound();
+      S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); S.fx = Effects.tidy(null);
       const cached = await api.cacheGet(f.hash);
       if (cached && cached.version === CACHE_VERSION && cached.map) {
         S.srcMap = cached.map; S.detected = cached.detected || cached.map; S.engine = cached.engine; S.note = cached.note || '';
         if (cached.edit && cached.edit.segs && cached.edit.segs.length) S.edit = Edit.cloneEdit(cached.edit);
         if (Array.isArray(cached.sections) && cached.sections.length) S.sections = cached.sections;
         if (cached.found) S.found = cached.found;
+        if (cached.fx) S.fx = Effects.tidy(cached.fx);
       } else await analyse();
       S.undo = []; S.redo = []; S.pick = -1; S.sel = null; playFrom = 0;
       rebuild();
       S.view.start = Math.max(0, (S.map.beats[S.map.anchors[0]] || 0) - 0.4);
-      showEditor(); showFound(); findInfo('');
+      showEditor(); showFound(); findInfo(''); fxApply(false);
     } catch (e) {
       hideBusy(); alertNote(`Couldn't open ${file.split(/[\\/]/).pop()}: ${e.message}`);
       if (!S.song) { $('empty').hidden = false; }
@@ -135,7 +143,7 @@
     S.detected = Counts.clone(S.srcMap);
     await save();
   }
-  const save = () => S.song && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, found: S.found, name: S.song.name });
+  const save = () => S.song && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, found: S.found, fx: S.fx, name: S.song.name });
 
   /** Make the edited song from the song and the edit: its beat map, its audio, its waveform. */
   let renderedFor = null;
@@ -403,6 +411,46 @@
     };
   }
 
+  function fxApply(store = true) {
+    if (!S.fx) return;
+    S.fx.fixer.preset = Effects.presetOf(S.fx.fixer);
+    if (fxLive) fxLive.apply(S.fx);
+    if (store) save();
+    fxShow();
+  }
+  const fxSliders = [];
+  function fxSlider(box, label, title, min, max, step, get, set, fmt = v => Math.round(v * 100)) {
+    const el = document.createElement('label'); el.className = 'fx-sl'; el.title = title;
+    el.innerHTML = `<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}"><output></output>`;
+    const inp = el.querySelector('input'), out = el.querySelector('output');
+    const refresh = () => { if (!S.fx) return; inp.value = get(); out.textContent = fmt(+inp.value); };
+    inp.oninput = () => { set(+inp.value); out.textContent = fmt(+inp.value); fxApply(); };
+    box.appendChild(el); fxSliders.push(refresh);
+  }
+  const FIXER_SL = [['weight', 'Weight', 'Deeper bass: an octave below plus its harmonics'], ['depth', 'Depth', 'Bass you can hear on small speakers'],
+    ['air', 'Air', 'Sparkle and clarity on top'], ['glue', 'Glue', 'Evens out loud and quiet parts'],
+    ['clean', 'Clean', 'Takes out rumble, hum and hiss'], ['level', 'Level', 'Keeps the song at an even loudness']];
+  for (const [k, label, title] of FIXER_SL) fxSlider($('fxFixerSliders'), label, title, 0, 1, 0.01, () => S.fx.fixer[k], v => { S.fx.fixer[k] = v; S.fx.fixer.on = true; });
+  fxSlider($('fxVerbSliders'), 'Amount', 'How much room sound is added', 0, 0.5, 0.01, () => S.fx.verb.mix, v => { S.fx.verb.mix = v; S.fx.verb.on = true; });
+  fxSlider($('fxVerbSliders'), 'Length', 'How long the room sound rings on', 0.5, 4, 0.1, () => S.fx.verb.length, v => { S.fx.verb.length = v; S.fx.verb.on = true; }, v => `${v.toFixed(1)} s`);
+  $('fxPreset').innerHTML = '<option value="">Your own settings</option>' + Effects.PRESETS.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  function fxShow() {
+    if (!S.fx) return;
+    $('fxFixerOn').checked = S.fx.fixer.on; $('fxVerbOn').checked = S.fx.verb.on;
+    $('fxFixer').classList.toggle('off', !S.fx.fixer.on); $('fxVerb').classList.toggle('off', !S.fx.verb.on);
+    $('fxPreset').value = S.fx.fixer.preset || '';
+    const p = Effects.PRESETS.find(q => q.id === S.fx.fixer.preset);
+    $('fxPresetDesc').textContent = p ? p.desc : 'Your own mix of the settings below.';
+    fxSliders.forEach(f => f());
+    $('fxInfo').innerHTML = fxError ? `<b>The effects couldn't start:</b> ${esc(fxError)}` : Effects.anyOn(S.fx) ? 'On: heard while playing, and put into the saved song.' : 'Off: the saved song is the music as it is.';
+  }
+  $('fxFixerOn').onchange = e => { S.fx.fixer.on = e.target.checked; fxApply(); };
+  $('fxVerbOn').onchange = e => { S.fx.verb.on = e.target.checked; fxApply(); };
+  $('fxPreset').onchange = e => { const p = Effects.PRESETS.find(q => q.id === e.target.value); if (!p) return; Object.assign(S.fx.fixer, Effects.presetVals(p), { on: true }); fxApply(); };
+  const cmp = on => { $('fxCompare').classList.toggle('held', on); if (fxLive) fxLive.compare(on); };
+  $('fxCompare').onpointerdown = e => { e.preventDefault(); $('fxCompare').setPointerCapture(e.pointerId); cmp(true); };
+  $('fxCompare').onpointerup = $('fxCompare').onpointercancel = () => cmp(false);
+
   // ---------- fit to a length ----------
   let fitOptions = [], fitIdx = 0;
   function parseTime(v) { const m = String(v).trim().match(/^(\d+)(?::(\d{1,2}(?:\.\d*)?))?$/); if (!m) return NaN; return m[2] == null ? +m[1] : +m[1] * 60 + +m[2]; }
@@ -497,8 +545,14 @@
   async function saveSong() {
     if (!S.song) return;
     const base = S.song.name.replace(/\.[^.]+$/, ''), edited = !Edit.isWhole(S.edit, S.song.src.duration);
-    const wav = Edit.encodeWav(S.song.rendered, S.song.src.sampleRate, 24);
-    const where = await api.saveWav(`${base}${edited ? ' (edited)' : ''}.wav`, wav);
+    let ch = S.song.rendered, polished = Effects.anyOn(S.fx);
+    if (polished) {
+      flash('Putting in the effects…');
+      try { ch = await Effects.render(await fxModules(), ch, S.song.src.sampleRate, S.fx, WORKLET); }
+      catch (e) { alertNote(`The effects couldn't be put in (${e.message}); saving without them.`); polished = false; }
+    }
+    const wav = Edit.encodeWav(ch, S.song.src.sampleRate, 24);
+    const where = await api.saveWav(`${base}${edited ? ' (edited)' : ''}${polished ? ' (polished)' : ''}.wav`, wav);
     if (where) flash(`Saved ${where.split(/[\\/]/).pop()}`);
   }
   let flashTimer = 0;
@@ -795,5 +849,5 @@
   window.addEventListener('resize', draw);
   S.fingerprintSong = fingerprintSong; S.findLinks = findLinks; S.showFound = showFound;
   S.sec = sec; S.makeFit = makeFit; S.useFit = useFit; S.secRuns = secRuns; S.fitOptions = () => fitOptions;
-  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.hearJoin = hearJoin; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
+  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.fxReady = () => fxReady; S.fxApply = fxApply; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
 })();

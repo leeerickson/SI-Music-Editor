@@ -244,6 +244,34 @@ const refDir = path.join(R, 'test', 'ref');
     assert.deepStrictEqual(none.links.map(l => l.search), [true, true, true, true], 'falls back to store searches');
     assert(none.links[1].url.includes('amazon.com/s?k=Nobody%20Nothing'));
   });
+  await t('effects: Audio Fixer and Mid Verb modules load, take the settings and change the sound', async () => {
+    const Effects = require(path.join(R, 'app', 'js', 'effects.js'));
+    const mods = await Effects.load(f => fs.readFileSync(path.join(R, 'app', 'modules', f)));
+    assert.strictEqual(mods.fixer.sym.glue != null && mods.verb.sym.mix != null, true, 'parameters by name');
+    for (const p of Effects.PRESETS) for (const k of Object.keys(Effects.fixerVals(Effects.presetVals(p)))) assert(k in mods.fixer.sym, 'Audio Fixer has no ' + k);
+    for (const k of Object.keys(Effects.verbVals({}))) assert(k in mods.verb.sym, 'Mid Verb has no ' + k);
+    assert.strictEqual(Effects.presetOf(Effects.presetVals(Effects.PRESETS[3])), Effects.PRESETS[3].id);
+    assert.strictEqual(Effects.tidy({ verb: { on: true } }).fixer.on, false);
+    // run each module as the worklet does: 128 samples at a time
+    const WASI = { wasi_snapshot_preview1: { fd_close: () => 0, fd_seek: () => 0, fd_write: () => 0, proc_exit: () => 0 } };
+    const sr = 44100, n = 128 * 690, x = new Float32Array(n);
+    for (let i = 0; i < n; i++) x[i] = (i < sr ? 0.3 : 0) * Math.sin(2 * Math.PI * 110 * i / sr) * (1 + 0.5 * Math.sin(2 * Math.PI * 2 * i / sr));
+    const run = (mod, vals) => {
+      const e = new WebAssembly.Instance(mod.module, WASI).exports; if (e._initialize) e._initialize();
+      e.si_init(sr); for (const [k, v] of Object.entries(vals)) if (k in mod.sym) e.si_set(mod.sym[k], v); e.si_init(sr);
+      const y = new Float32Array(n);
+      for (let at = 0; at < n; at += 128) {
+        const m = e.memory.buffer, L = new Float32Array(m, e.si_in(0), 128), Rr = new Float32Array(m, e.si_in(1), 128);
+        L.set(x.subarray(at, at + 128)); Rr.set(x.subarray(at, at + 128)); e.si_process(128);
+        y.set(new Float32Array(e.memory.buffer, e.si_out(0), 128), at);
+      }
+      return y;
+    };
+    const fixed = run(mods.fixer, Effects.fixerVals(Effects.presetVals(Effects.PRESETS[0]))), verbed = run(mods.verb, Effects.verbVals({ mix: 0.4, length: 2 }));
+    assert(fixed.every(Number.isFinite) && verbed.every(Number.isFinite), 'finite output');
+    let d = 0; for (let i = 0; i < sr; i++) d += Math.abs(fixed[i] - x[i]); assert(d / sr > 1e-3, 'Audio Fixer changes the sound');
+    let tail = 0; for (let i = sr + 2000; i < sr + 20000; i++) tail = Math.max(tail, Math.abs(verbed[i])); assert(tail > 1e-3, 'Mid Verb rings on after the music stops: ' + tail);
+  });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

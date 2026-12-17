@@ -210,6 +210,33 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.waitForFunction(() => /Spotify/.test(document.getElementById('findOut').textContent) && !/Not this one/.test(document.getElementById('findOut').textContent), null, { timeout: 10000 });
     assert.strictEqual(await w.evaluate(() => window.SME.found.title), 'Rodeo In Space');
   });
+  await t('Audio Fixer and Mid Verb: a preset turns the Fixer on, heard live, and the saved song has them in', async () => {
+    await w.evaluate(() => document.querySelector('.fxp').scrollIntoView());
+    assert.strictEqual(await w.locator('#fxFixerOn').isChecked(), false, 'off until the teacher turns them on');
+    await w.selectOption('#fxPreset', 'hiphop');
+    assert.strictEqual(await w.locator('#fxFixerOn').isChecked(), true);
+    await w.locator('label:has(#fxVerbOn)').click();
+    assert.strictEqual(await w.evaluate(() => window.SME.fx.verb.on), true);
+    const live = await w.evaluate(async () => { const c = await window.SME.fxReady(); return c ? { errors: c.errors } : null; });
+    assert(live, 'live effects chain started'); assert.deepStrictEqual(live.errors, []);
+    await w.evaluate(() => window.SME.play(5)); await w.waitForTimeout(800); await w.evaluate(() => window.SME.stop());
+    assert(/On:/.test(await w.locator('#fxInfo').innerText()));
+    await w.evaluate(() => document.querySelector('main').scrollTo(0, 1e6)); await shot(w, '14-polish');
+    const r = await w.evaluate(async () => {
+      const S = window.SME, out = await S.fxRender(), dry = S.song.rendered[0];
+      let diff = 0, ok = true, peak = 0;
+      for (let i = 0; i < dry.length; i++) { diff += Math.abs(out[0][i] - dry[i]); if (!isFinite(out[0][i])) ok = false; peak = Math.max(peak, Math.abs(out[0][i]), Math.abs(out[1][i])); }
+      return { ch: out.length, len: out[0].length, dry: dry.length, diff: diff / dry.length, ok, peak };
+    });
+    assert.strictEqual(r.ch, 2); assert(r.ok, 'finite'); assert(r.diff > 1e-3, 'the sound changed ' + r.diff);
+    assert(r.len >= r.dry, 'nothing lost at the end'); assert(r.peak <= 1.0, 'limited: peak ' + r.peak);
+    const out = path.join(userData, 'polished.wav');
+    await app.evaluate(({ dialog }, out) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: out }); }, out);
+    await w.evaluate(() => window.SME.saveSong());
+    for (let i = 0; i < 100 && !fs.existsSync(out); i++) await w.waitForTimeout(100);
+    await w.waitForTimeout(300);
+    assert.strictEqual(fs.readFileSync(out).readUInt16LE(22), 2, 'stereo');
+  });
   await app.close();
   await t('reopening the song uses the saved mapping (no wait)', async () => {
     app = await launch(); w = await app.firstWindow(); await w.waitForSelector('#drop');
@@ -219,6 +246,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(Date.now() - t0 < 4000, 'took ' + (Date.now() - t0) + ' ms');
     assert.strictEqual(await w.evaluate(() => JSON.stringify(window.SME.edit)), kept, 'the edit was kept');
     assert(/Rodeo In Space/.test(await w.locator('#findOut').innerText()), 'the found song was kept');
+    assert.strictEqual(await w.evaluate(() => window.SME.fx.fixer.preset), 'hiphop', 'the effect settings were kept');
     await app.close();
   });
   await t('no page errors', () => assert.deepStrictEqual(errors, []));

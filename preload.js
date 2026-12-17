@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('sme', {
   idSetUser: key => ipcRenderer.invoke('id:setUser', key),
   findLinks: q => ipcRenderer.invoke('links:find', q),
   openLink: url => ipcRenderer.invoke('links:open', url),
+  fxModule: file => ipcRenderer.invoke('fx:module', file),
   onMenu: fn => on('menu', fn),
   onOpenFile: fn => on('open-file', fn),
   onProgress: fn => on('analyse:progress', fn),

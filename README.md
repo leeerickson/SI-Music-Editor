@@ -4,7 +4,7 @@ A music editor for dance teachers. Open a song, see it in counts of 8, highlight
 
 Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Workbook, SI Class Player, SI Storage, SI Screensaver).
 
-## What works now (0.6)
+## What works now (0.7)
 
 - **Beat mapping** with [Beat This!](https://github.com/CPJKU/beat_this) (ISMIR 2024, MIT licence), run inside the app with onnxruntime-web; no internet needed. A simpler onset-based beat finder takes over if the model can't run.
 - **Counts of 8** drawn on the waveform, each 8 in its own colour, the 1s as tall lines. 3/4 songs are counted in 6s. A short bar restarts the count at the next bar.
@@ -22,7 +22,9 @@ Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Work
   - AcoustID needs an application key, which goes in `package.json` under `"acoustid": { "client": "..." }` (register at https://acoustid.org/new-application; `SME_ACOUSTID_CLIENT` overrides it for development). AcoustID is free for non-commercial use.
   - From 2027 AcoustID also wants a user key: the first time, the app opens acoustid.org so the teacher can sign in (free) and approve SI Music Editor; after that it's remembered on that computer.
 
-Next: MP3 export, then Audio Fixer and Mid Verb.
+- **Polish the sound** with **SI Audio Fixer** and **SI Mid Verb**, the Broadcast plugins from [SI-VST-Plugins](https://github.com/leeerickson/SI-VST-Plugins) built as WebAssembly modules (`app/modules`, run by `app/js/si-module-worklet.js`, the same modules as Recital Show Player and SI Class Player). Presets for kinds of music and speakers, six simple Fixer controls (Weight, Depth, Air, Glue, Clean, Level), Mid Verb Amount and Length, and "Hold for the original". Heard live while playing; the saved song is rendered through them at its own sample rate, with the reverb's ring-out and a look-ahead limiter at -1 dB (`app/js/effects.js`). Off until the teacher turns them on; kept per song.
+
+Next: lyrics (on the computer, placed on the 8-counts), MP3 export.
 
 ## Development
 
