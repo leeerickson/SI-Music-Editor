@@ -3,6 +3,7 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell, utilityProcess } = require('electron');
 const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const pkg = require('./package.json');
+const Links = require('./songlinks.js');
 
 const AUDIO_EXT = ['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'aif', 'aiff', 'wma', 'webm'];
 let win = null, analyser = null;
@@ -131,6 +132,41 @@ ipcMain.handle('save:wav', async (_e, suggested, bytes) => {
   await fs.promises.writeFile(r.filePath, Buffer.from(bytes));
   return r.filePath;
 });
+// ---------- finding the song online (songlinks.js) ----------
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+function settings() { try { return JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch (_) { return {}; } }
+function saveSettings(s) { fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2)); }
+// AcoustID application key: package.json "acoustid.client" (or SME_ACOUSTID_CLIENT for development)
+if (process.env.SME_FAKE_NET) Links.setFetch(require(process.env.SME_FAKE_NET));
+// Opens a web page in the teacher's browser (tests just note it).
+const openOut = url => { if (process.env.SME_FAKE_NET) (global.smeOpened = global.smeOpened || []).push(url); else shell.openExternal(url); };
+const acoustidClient = () => process.env.SME_ACOUSTID_CLIENT || (pkg.acoustid && pkg.acoustid.client) || '';
+const safe = fn => async (_e, ...a) => { try { return await fn(...a); } catch (e) { return { error: e.name === 'AbortError' ? 'No answer (are you online?)' : e.message } } };
+ipcMain.handle('id:state', () => ({ client: !!acoustidClient(), user: settings().acoustidUser || '', linked: !!settings().acoustidLinked }));
+ipcMain.handle('id:identify', safe(async (fp) => {
+  const client = acoustidClient(); if (!client) return { error: 'This build has no AcoustID key yet.' };
+  const r = await Links.identify({ ...fp, client, user: settings().acoustidUser || '' });
+  if (r.code === 21 || r.code === 4 || r.code === 6) return { ...r, needUser: true };
+  return r;
+}));
+ipcMain.handle('id:link', safe(async () => {
+  const client = acoustidClient(); if (!client) return { error: 'This build has no AcoustID key yet.' };
+  const r = await Links.requestLink({ client, device: `SI Music Editor on ${require('os').hostname()}`.slice(0, 100) });
+  if (r.error) return r;
+  const s = settings(); s.acoustidUser = r.user; s.acoustidLinked = false; saveSettings(s);
+  openOut(r.url);
+  return r;
+}));
+ipcMain.handle('id:linkStatus', safe(async () => {
+  const s = settings(); if (!s.acoustidUser) return { status: 'unknown' };
+  const r = await Links.linkStatus({ client: acoustidClient(), user: s.acoustidUser });
+  if (r.status === 'approved') { s.acoustidLinked = true; saveSettings(s); }
+  if (['declined', 'expired', 'revoked', 'unknown'].includes(r.status)) { delete s.acoustidUser; s.acoustidLinked = false; saveSettings(s); }
+  return r;
+}));
+ipcMain.handle('id:setUser', (_e, key) => { const s = settings(); key = String(key || '').trim(); if (key && !/^[A-Za-z0-9_-]{6,64}$/.test(key)) return { error: 'That doesn\'t look like an AcoustID key.' }; if (key) { s.acoustidUser = key; s.acoustidLinked = true; } else { delete s.acoustidUser; s.acoustidLinked = false; } saveSettings(s); return { ok: true }; });
+ipcMain.handle('links:find', safe(q => Links.whereToBuy(q || {})));
+ipcMain.handle('links:open', (_e, url) => { if (/^https:\/\//.test(String(url))) openOut(url); });
 ipcMain.handle('app:info', () => ({ version: pkg.version, build: buildInfo(), platform: process.platform }));
 
 app.whenReady().then(() => {

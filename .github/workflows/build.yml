@@ -9,6 +9,18 @@ on:
 permissions:
   contents: write
 jobs:
+  fingerprint:
+    # The app's own song fingerprint (app/js/chromaprint.js) must match Chromaprint's fpcalc exactly.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libchromaprint-tools && fpcalc -version
+      - run: node test/chromaprint-test.js
+        env:
+          CHROMAPRINT_REQUIRED: 1
   windows:
     runs-on: windows-latest
     steps:

@@ -95,17 +95,18 @@
       const src = await decodeAt(f.bytes, Edit.sampleRateOf(new Uint8Array(f.bytes)));
       const srcCh = []; for (let c = 0; c < src.numberOfChannels; c++) srcCh.push(src.getChannelData(c));
       S.song = { name: f.name, path: f.path, hash: f.hash, src, srcCh, buffer: src, duration: src.duration };
-      S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = [];
+      S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound();
       const cached = await api.cacheGet(f.hash);
       if (cached && cached.version === CACHE_VERSION && cached.map) {
         S.srcMap = cached.map; S.detected = cached.detected || cached.map; S.engine = cached.engine; S.note = cached.note || '';
         if (cached.edit && cached.edit.segs && cached.edit.segs.length) S.edit = Edit.cloneEdit(cached.edit);
         if (Array.isArray(cached.sections) && cached.sections.length) S.sections = cached.sections;
+        if (cached.found) S.found = cached.found;
       } else await analyse();
       S.undo = []; S.redo = []; S.pick = -1; S.sel = null; playFrom = 0;
       rebuild();
       S.view.start = Math.max(0, (S.map.beats[S.map.anchors[0]] || 0) - 0.4);
-      showEditor();
+      showEditor(); showFound(); findInfo('');
     } catch (e) {
       hideBusy(); alertNote(`Couldn't open ${file.split(/[\\/]/).pop()}: ${e.message}`);
       if (!S.song) { $('empty').hidden = false; }
@@ -134,7 +135,7 @@
     S.detected = Counts.clone(S.srcMap);
     await save();
   }
-  const save = () => S.song && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, name: S.song.name });
+  const save = () => S.song && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, found: S.found, name: S.song.name });
 
   /** Make the edited song from the song and the edit: its beat map, its audio, its waveform. */
   let renderedFor = null;
@@ -329,6 +330,78 @@
     };
   }
   window.addEventListener('mousedown', e => { const m = $('secMenu'); if (!m.hidden && !m.contains(e.target)) m.hidden = true; }, true);
+
+  // ---------- find this song ----------
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const findInfo = html => { $('findInfo').innerHTML = html; };
+  let linkTimer = 0;
+  /** Identify the song from its fingerprint (AcoustID), then find where to buy it. */
+  async function identifySong() {
+    if (!S.song) return;
+    const st = await api.idState();
+    if (!st.client) { findInfo('Song ID needs this build\'s AcoustID key, which isn\'t in yet. You can still paste a Spotify link or type the song name.'); return; }
+    findInfo('Listening for a fingerprint…');
+    const fp = await fingerprintSong();
+    findInfo('Asking AcoustID…');
+    const r = await api.identify(fp);
+    if (r.needUser) return connectAcoustID();
+    if (r.error) { findInfo(`<b>Couldn't identify it:</b> ${esc(r.error)}`); return; }
+    if (!r.matches.length) { findInfo('<b>AcoustID doesn\'t know this recording.</b> Type the artist and song name instead (remixes and dance edits often aren\'t listed).'); return; }
+    await findLinks({ artist: r.matches[0].artist, title: r.matches[0].title, seconds: S.song.src.duration }, r.matches);
+  }
+  /** Chromaprint fingerprint of the song's first two minutes, at 11025 Hz mono like fpcalc. */
+  async function fingerprintSong() {
+    const sr = 11025, src = S.song.src, secs = Math.min(src.duration, 120), n = Math.floor(secs * sr);
+    const off = new OfflineAudioContext(1, n, sr), node = off.createBufferSource();
+    node.buffer = src; node.connect(off.destination); node.start();
+    const x = (await off.startRendering()).getChannelData(0);
+    return { fingerprint: Chromaprint.fingerprint(x), duration: src.duration };
+  }
+  async function connectAcoustID() {
+    findInfo('Song ID needs a free AcoustID sign-in, once per computer. Opening acoustid.org…');
+    const r = await api.idLink();
+    if (r.error) { findInfo(`<b>Couldn't reach AcoustID:</b> ${esc(r.error)}`); return; }
+    findInfo(`In the page that opened, sign in and approve <b>SI Music Editor</b> (the code is <code>${esc(r.code)}</code>). Waiting for you…`);
+    clearInterval(linkTimer);
+    // expires may come as seconds from now, a Unix time or a date; give the teacher at least 5 minutes
+    const e = r.expires, n = +e, at = !e ? NaN : isFinite(n) ? (n < 1e6 ? Date.now() + n * 1000 : n < 1e11 ? n * 1000 : n) : Date.parse(e);
+    const until = Math.max(Date.now() + 5 * 60000, isFinite(at) ? at : Date.now() + 15 * 60000);
+    linkTimer = setInterval(async () => {
+      const s = await api.idLinkStatus();
+      if (s.status === 'approved') { clearInterval(linkTimer); findInfo('Connected to AcoustID.'); identifySong(); }
+      else if (s.status !== 'pending' || Date.now() > until) { clearInterval(linkTimer); findInfo(`AcoustID wasn't connected (${esc(s.status)}). Press Identify to try again.`); }
+    }, 3000);
+  }
+  async function findLinks(q, matches) {
+    findInfo('Looking for it in the stores…');
+    const r = await api.findLinks(q);
+    if (r.error) { findInfo(`<b>Couldn't look it up:</b> ${esc(r.error)}`); return; }
+    S.found = { ...r, matches: (matches || []).slice(0, 4) }; save();
+    findInfo(''); showFound();
+  }
+  function findTyped() {
+    const v = $('findQ').value.trim(); if (!v) return;
+    if (/^https:\/\//.test(v)) findLinks({ url: v, seconds: S.song && S.song.src.duration });
+    else { const m = v.split(/\s+[-–—]\s+/); findLinks(m.length > 1 ? { artist: m[0], title: m.slice(1).join(' - ') } : { title: v, artist: '' }); }
+  }
+  function showFound() {
+    const out = $('findOut'), f = S.found;
+    if (!f) { out.hidden = true; out.innerHTML = ''; return; }
+    const link = l => `<button class="btn small" data-url="${esc(l.url)}" title="${esc(l.url)}">${l.search ? 'Search ' : ''}${esc(l.name)}</button>`;
+    const buy = f.links.filter(l => l.kind === 'buy'), listen = f.links.filter(l => l.kind === 'stream');
+    out.innerHTML = `${f.art ? `<img class="find-art" src="${esc(f.art)}" alt="">` : '<div class="find-art"></div>'}<div>
+      <div class="find-title">${esc(f.title || 'Unknown song')}${f.explicit ? '<span class="tag-x" title="The store marks this version as explicit">EXPLICIT</span>' : ''}</div>
+      <div class="find-meta">${esc(f.artist)}${f.price ? ` · ${esc(f.price)} on iTunes` : ''}</div>
+      <div class="find-links">${buy.length ? '<span class="grp">Buy</span>' + buy.map(link).join('') : ''}${listen.length ? '<span class="grp">Listen</span>' + listen.map(link).join('') : ''}</div>
+      ${f.matches && f.matches.length > 1 ? `<div class="find-alt">Not this one? ${f.matches.slice(1).map((m, i) => `<button class="linkbtn" data-alt="${i + 1}">${esc(m.artist)} – ${esc(m.title)}</button>`).join('')}</div>` : ''}
+    </div>`;
+    out.hidden = false;
+    out.onclick = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.url) api.openLink(b.dataset.url);
+      if (b.dataset.alt) { const m = f.matches[+b.dataset.alt]; findLinks({ artist: m.artist, title: m.title, seconds: S.song.src.duration }, [m, ...f.matches.filter(x => x !== m)]); }
+    };
+  }
 
   // ---------- fit to a length ----------
   let fitOptions = [], fitIdx = 0;
@@ -684,6 +757,7 @@
   $('btnExport').onclick = exportCounts;
   $('edCut').onclick = edits.cut; $('edMove').onclick = edits.move; $('edRepeat').onclick = edits.repeat; $('edFade').onclick = edits.fade;
   $('edOriginal').onclick = edits.original;
+  $('findId').onclick = identifySong; $('findGo').onclick = findTyped; $('findQ').onkeydown = e => { if (e.key === 'Enter') findTyped(); };
   $('fitGo').onclick = makeFit; $('fitTime').onkeydown = e => { if (e.key === 'Enter') makeFit(); }; $('edTry').onclick = edits.another; $('edHear').onclick = hearJoin; $('btnSave').onclick = saveSong;
   $('chkSnap').onchange = () => { if (S.sel && S.map) S.sel = snapSel(S.sel.a, S.sel.b); refresh(); };
   async function exportCounts() { if (!S.map) return; await api.saveText(S.song.name.replace(/\.[^.]+$/, '') + ' counts.txt', Counts.asText(S.map, S.song.name)); }
@@ -719,6 +793,7 @@
   window.addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
   window.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) open(api.fileFromDrop(f)); });
   window.addEventListener('resize', draw);
+  S.fingerprintSong = fingerprintSong; S.findLinks = findLinks; S.showFound = showFound;
   S.sec = sec; S.makeFit = makeFit; S.useFit = useFit; S.secRuns = secRuns; S.fitOptions = () => fitOptions;
   S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.hearJoin = hearJoin; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
 })();

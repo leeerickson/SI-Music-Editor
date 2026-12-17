@@ -4,7 +4,7 @@ A music editor for dance teachers. Open a song, see it in counts of 8, highlight
 
 Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Workbook, SI Class Player, SI Storage, SI Screensaver).
 
-## What works now (0.5)
+## What works now (0.6)
 
 - **Beat mapping** with [Beat This!](https://github.com/CPJKU/beat_this) (ISMIR 2024, MIT licence), run inside the app with onnxruntime-web; no internet needed. A simpler onset-based beat finder takes over if the model can't run.
 - **Counts of 8** drawn on the waveform, each 8 in its own colour, the 1s as tall lines. 3/4 songs are counted in 6s. A short bar restarts the count at the next bar.
@@ -18,7 +18,11 @@ Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Work
 - **Sections** (`app/js/sections.js`): the song is split into sections of whole 8-counts where the harmony, loudness and bass change, sections that sound alike are grouped, and they're named (Intro, Verse, Chorus, Bridge, Break, Instrumental, Outro). Drag a section by its flag in the strip above the counts to move it (it lands before another section or on a 1), or drag the left edge of a flag to change where that section starts. Click a section to rename it, select it (then cut, move or repeat it), start a new section at the picked beat, or join it with the one before. Names are kept per song and carried through edits.
 - **Fit to a length:** type a run time and the app offers up to four edits that come close: whole sections taken out (or a chorus played again for a longer time), 8-counts trimmed from a long section, and the song's own ending kept or a fade-out on an 8. Every join is on the beat and checked for key and tempo.
 
-Next: MP3 export, finding a song to buy from a Spotify link, then Audio Fixer and Mid Verb.
+- **Find this song:** "Identify this song" makes a [Chromaprint](https://github.com/acoustid/chromaprint) fingerprint of the first two minutes (`app/js/chromaprint.js`, a JS port of Chromaprint 1.5.1, MIT, checked against `fpcalc` in CI) and asks [AcoustID](https://acoustid.org) which recording it is. Or paste a Spotify (or Apple Music, YouTube...) link, or type "artist - song". The app then shows where to buy it (iTunes Store, Amazon) and stream it (Apple Music, Spotify, Amazon Music, YouTube Music...), from the iTunes Search API and [Odesli](https://odesli.co); store searches fill any gaps. Only the fingerprint, the length and the song's name are sent, never the music.
+  - AcoustID needs an application key, which goes in `package.json` under `"acoustid": { "client": "..." }` (register at https://acoustid.org/new-application; `SME_ACOUSTID_CLIENT` overrides it for development). AcoustID is free for non-commercial use.
+  - From 2027 AcoustID also wants a user key: the first time, the app opens acoustid.org so the teacher can sign in (free) and approve SI Music Editor; after that it's remembered on that computer.
+
+Next: MP3 export, then Audio Fixer and Mid Verb.
 
 ## Development
 
@@ -30,6 +34,7 @@ npm test                          # Linux: xvfb-run -a npm test
 ```
 
 - `analyser.js` runs in an Electron utility process: log-mel spectrogram (`app/js/beatcore.js`, matches Beat This! to 0.0001), the model in 1500-frame chunks, a dynamic-programming beat tracker, bar and phrase finding.
+- `songlinks.js` (main process) talks to AcoustID, iTunes Search and Odesli; the tests answer for them with `test/fake-net.js`.
 - `app/js/counts.js` holds the counts-of-8 logic and the fixes, `app/js/edit.js` the edits, the joins and the WAV writer (pure functions, unit-tested).
 - The ONNX model is made from the official checkpoint by `.github/workflows/model.yml` (`tools/export_beat_this.py`), which also writes the reference data the tests compare against.
 - `npm run vendor` rebuilds `app/vendor` (onnxruntime-web). `npm run icons` redraws the icon from `tools/icon.svg`.

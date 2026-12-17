@@ -12,7 +12,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'sme-test-'));
   const shots = process.env.SME_SHOTS; if (shots) fs.mkdirSync(shots, { recursive: true });
   const shot = async (w, name) => { if (shots) await w.screenshot({ path: path.join(shots, name + '.png') }); };
-  const launch = () => electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1' } });
+  const launch = () => electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1', SME_FAKE_NET: path.join(__dirname, 'fake-net.js'), SME_ACOUSTID_CLIENT: 'test-client' } });
   let app = await launch(), w = await app.firstWindow();
   const errors = []; w.on('pageerror', e => errors.push(e.message));
   await w.setViewportSize({ width: 1360, height: 900 });
@@ -84,7 +84,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   const even = st => { const g = st.gaps.slice(2, -2), med = g.slice().sort((a, b) => a - b)[g.length >> 1]; return Math.max(...g.map(v => Math.abs(v - med))); };
   let orig, kept;
   await t('dragging inside an eight selects the whole eight', async () => {
-    await w.evaluate(() => { const S = window.SME; S.view.zoom = 2; S.view.start = 0; S.refresh(); });
+    await w.evaluate(() => { const S = window.SME; S.view.zoom = 2; S.view.start = 0; S.refresh(); document.querySelector('main').scrollTo(0, 0); });
     orig = await state();
     const B = await w.evaluate(() => window.SME.map.beats);
     const p1 = await xOf((B[10] + B[11]) / 2), p2 = await xOf((B[12] + B[13]) / 2);
@@ -119,7 +119,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   });
   await t('Move: pick the eight, click the 1 where it goes', async () => {
     await w.evaluate(() => { const S = window.SME; S.sel = { a: 0, b: 7 }; S.view.zoom = 3; S.view.start = 0; S.refresh(); });
-    await w.click('#edMove');
+    await w.click('#edMove'); await w.evaluate(() => document.querySelector('main').scrollTo(0, 0));
     assert(/Click where it goes/.test(await w.locator('#selInfo').innerText()));
     const B = await w.evaluate(() => window.SME.map.beats);
     const p = await xOf(B[24] + 0.08); await w.mouse.move(p.x, p.y); await shot(w, '08-moving');
@@ -193,6 +193,23 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await shot(w, '12-fit');
     kept = await w.evaluate(() => JSON.stringify(window.SME.edit));
   });
+  await t('find this song: identify (connecting AcoustID once), then buy and stream links; a Spotify link works too', async () => {
+    await w.evaluate(() => document.querySelector('.findp').scrollIntoView());
+    await w.click('#findId');
+    await w.waitForFunction(() => /ABCD-1234/.test(document.getElementById('findInfo').textContent), null, { timeout: 30000 });
+    assert.deepStrictEqual(await app.evaluate(() => global.smeOpened), ['https://acoustid.org/link?code=ABCD-1234'], 'the approve page opened');
+    await w.waitForFunction(() => !document.getElementById('findOut').hidden, null, { timeout: 30000 });
+    const txt = await w.locator('#findOut').innerText();
+    assert(/Rodeo In Space/.test(txt) && /The Test Band/.test(txt) && /1\.29 USD/.test(txt), txt);
+    assert(/Not this one\?.*DJ Fake/s.test(txt), 'other matches offered');
+    await w.evaluate(() => document.querySelector('main').scrollTo(0, 1e6)); await shot(w, '13-found');
+    await w.locator('#findOut button', { hasText: 'Amazon' }).first().click();
+    await w.waitForFunction(() => true);
+    assert.strictEqual((await app.evaluate(() => global.smeOpened)).pop(), 'https://amazon.com/dp/B0TEST');
+    await w.fill('#findQ', 'https://open.spotify.com/track/abc'); await w.press('#findQ', 'Enter');
+    await w.waitForFunction(() => /Spotify/.test(document.getElementById('findOut').textContent) && !/Not this one/.test(document.getElementById('findOut').textContent), null, { timeout: 10000 });
+    assert.strictEqual(await w.evaluate(() => window.SME.found.title), 'Rodeo In Space');
+  });
   await app.close();
   await t('reopening the song uses the saved mapping (no wait)', async () => {
     app = await launch(); w = await app.firstWindow(); await w.waitForSelector('#drop');
@@ -201,6 +218,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.waitForFunction(() => window.SME.map && !document.getElementById('editor').hidden, null, { timeout: 30000 });
     assert(Date.now() - t0 < 4000, 'took ' + (Date.now() - t0) + ' ms');
     assert.strictEqual(await w.evaluate(() => JSON.stringify(window.SME.edit)), kept, 'the edit was kept');
+    assert(/Rodeo In Space/.test(await w.locator('#findOut').innerText()), 'the found song was kept');
     await app.close();
   });
   await t('no page errors', () => assert.deepStrictEqual(errors, []));
