@@ -4,17 +4,20 @@ name: Chromaprint reference
 on:
   push:
     branches: [chromaprint-ref]
+permissions:
+  contents: write
 jobs:
   ref:
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
       - name: Tools
         run: sudo apt-get update -q && sudo apt-get install -y -q libchromaprint-tools ffmpeg && fpcalc -version
       - name: Chromaprint source
         run: |
           git clone -q --depth 1 --branch v1.5.1 https://github.com/acoustid/chromaprint.git cp
           cd cp/src
-          for f in fingerprinter_configuration.h fingerprinter_configuration.cpp classifier.h filter.h filter_utils.h quantizer.h image.h integral_image.h chroma.h chroma.cpp chroma_filter.h chroma_filter.cpp chroma_normalizer.h fft_frame.h fft.cpp fft.h fingerprint_calculator.cpp fingerprint_compressor.cpp fingerprinter.cpp audio_processor.cpp utils.h utils/base64.cpp utils/pack_int3_array.h utils/pack_int5_array.h; do echo "=========== $f"; cat "$f" || true; done
+          for f in fingerprinter_configuration.h fingerprinter_configuration.cpp classifier.h filter.h filter_utils.h quantizer.h image.h integral_image.h chroma.h chroma.cpp chroma_filter.h chroma_filter.cpp chroma_normalizer.h fft_frame.h fft.cpp fft.h fingerprint_calculator.cpp fingerprint_compressor.cpp fingerprinter.cpp audio_processor.cpp utils.h utils/base64.cpp utils/pack_int3_array.h utils/pack_int5_array.h; do echo "=========== $f"; cat "$f" || true; done > ../../cp-source.txt; wc -l ../../cp-source.txt
       - name: Songs
         run: |
           git clone -q --depth 1 --filter=blob:none --sparse https://github.com/librosa/data.git ld
@@ -29,7 +32,8 @@ jobs:
             fpcalc -json -length 120 "$f" > "out/$b-orig.json"
           done
           ls -la out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: chromaprint-ref
-          path: out
+      - name: Commit results to this branch
+        run: |
+          mkdir -p ref && cp out/* ref/ && cp cp-source.txt ref/
+          git config user.name "github-actions" && git config user.email "github-actions@users.noreply.github.com"
+          git add ref && git commit -q -m "Chromaprint reference data [skip ci]" && git push origin HEAD:chromaprint-ref
