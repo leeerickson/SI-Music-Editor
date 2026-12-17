@@ -1,0 +1,44 @@
+name: Beat model (ONNX)
+# Downloads the Beat This! checkpoints (MIT, CPJKU) and turns them into ONNX files for the app, with reference
+# data for the app's tests. Publishes them as the release "model-v<MODEL_VERSION>", which the app build downloads.
+on:
+  workflow_dispatch:
+  push:
+    paths: ['tools/export_beat_this.py', '.github/workflows/model.yml']
+permissions:
+  contents: write
+env:
+  MODEL_VERSION: '1'
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install PyTorch (CPU) and Beat This!
+        run: |
+          pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install "beat_this @ https://github.com/CPJKU/beat_this/archive/main.zip" onnx==1.17.0 onnxruntime==1.20.1 soundfile numpy==1.26.4 einops rotary-embedding-torch soxr
+      - name: Export the models and reference data
+        run: python tools/export_beat_this.py model-out final0,small0
+      - name: Licence note
+        run: |
+          curl -sSL https://raw.githubusercontent.com/CPJKU/beat_this/main/LICENSE -o model-out/LICENSE-beat-this.txt
+          ls -la model-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beat-model
+          path: model-out
+      - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          tag_name: model-v${{ env.MODEL_VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: Beat model v${{ env.MODEL_VERSION }} (Beat This! as ONNX)
+          prerelease: true
+          make_latest: false
+          files: model-out/*
+          body: |
+            Beat This! (Foscarin, Schlüter, Widmer, ISMIR 2024; code and weights MIT, https://github.com/CPJKU/beat_this) converted to ONNX for SI Music Editor. Not an app release: the app build downloads these files.
