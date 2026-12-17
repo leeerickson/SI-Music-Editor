@@ -6,6 +6,7 @@ const R = path.join(__dirname, '..');
 const BC = require(path.join(R, 'app', 'js', 'beatcore.js'));
 const Counts = require(path.join(R, 'app', 'js', 'counts.js'));
 const Edit = require(path.join(R, 'app', 'js', 'edit.js'));
+const Keys = require(path.join(R, 'app', 'js', 'keys.js'));
 const { analyse } = require(path.join(R, 'analyser.js'));
 let pass = 0, fail = 0;
 async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name); } catch (e) { fail++; console.log('FAIL', name, '\n     ', e.message); } }
@@ -142,6 +143,44 @@ const refDir = path.join(R, 'test', 'ref');
     const w = Buffer.from(Edit.encodeWav(ch, 48000));
     assert.strictEqual(w.length, 44 + 4 * 2 * 3); assert.strictEqual(w.readUInt32LE(24), 48000); assert.strictEqual(w.readUInt16LE(34), 24);
     assert.strictEqual(w.readIntLE(44 + 3, 3), 0); assert.strictEqual(w.readIntLE(44 + 6, 3), 4194304); assert.strictEqual(w.readIntLE(44 + 9, 3), -8388607);
+  });
+
+  // ---------- keys ----------
+  // 16 eights at 120 BPM: I IV V I in C major for 8 eights, then the same in D major
+  const kSong = (() => {
+    const sr = 22050, nb = 128, dur = 1 + nb * 0.5 + 1, x = new Float32Array(Math.round(dur * sr)), prog = [[0, 4, 7], [5, 9, 0], [7, 11, 2], [0, 4, 7]];
+    for (let b = 0; b < nb; b++) {
+      const chord = prog[Math.floor(b / 4) % 4].map(p => p + (b >= 64 ? 2 : 0)), s0 = Math.round((1 + b * 0.5) * sr);
+      for (let i = 0; i < 0.5 * sr; i++) { let v = 0; for (const p of chord) { const f = 261.63 * Math.pow(2, p / 12); v += Math.sin(2 * Math.PI * f * (s0 + i) / sr) + 0.5 * Math.sin(Math.PI * f * (s0 + i) / sr); } x[s0 + i] += 0.08 * v * Math.exp(-i / sr * 2); }
+    }
+    const beats = Array.from({ length: nb }, (_, i) => 1 + i * 0.5);
+    const map = { beats, strength: beats.map(() => 1), isDown: beats.map((_, i) => (i % 4 ? 0 : 1)), meter: 4, anchors: [0] };
+    return { x, sr, dur, map, cr: Keys.chroma([x], sr, beats) };
+  })();
+  await t('keys: every eight gets its key, and the key change is found', () => {
+    const sec = Keys.sections(kSong.map, kSong.cr);
+    assert.strictEqual(sec.key.map(Keys.short).join(' '), 'C C C C C C C C D D D D D D D D');
+    assert.strictEqual(Keys.keyName(0), 'C major'); assert.strictEqual(Keys.keyName(21), 'A minor');
+  });
+  await t('keys: a cut across the key change is flagged, a cut inside one key is not', () => {
+    const B = kSong.map.beats;
+    const bad = Edit.cut(Edit.whole(kSong.dur), B[40], B[80]), c = Keys.checkJoins(kSong.map, kSong.cr, bad)[0];
+    assert(c.clash && c.keyA === 0 && c.keyB === 2, JSON.stringify(c));
+    const ok = Keys.checkJoins(kSong.map, kSong.cr, Edit.cut(Edit.whole(kSong.dur), B[16], B[32]))[0];
+    assert(!ok.clash && !ok.jump, JSON.stringify(ok));
+  });
+  await t('keys: "Try another spot" cuts the same amount where both sides match', () => {
+    const B = kSong.map.beats, bad = Edit.cut(Edit.whole(kSong.dur), B[40], B[80]);
+    const alt = Keys.anotherSpot(kSong.map, kSong.cr, bad, 1);
+    assert(alt, 'found a spot'); assert(Math.abs(Edit.length(alt.edit) - Edit.length(bad)) < 1e-9);
+    assert(!Keys.checkJoins(kSong.map, kSong.cr, alt.edit)[0].clash);
+  });
+  await t('tempo: a join into faster music is flagged', () => {
+    const beats = []; let t0 = 1; for (let i = 0; i < 96; i++) { beats.push(t0); t0 += i < 48 ? 0.5 : 0.45; }
+    const map = { beats, strength: beats.map(() => 1), isDown: beats.map((_, i) => (i % 4 ? 0 : 1)), meter: 4, anchors: [0] };
+    const cr = new Float32Array(96 * 12).fill(1);
+    const c = Keys.checkJoins(map, cr, Edit.cut(Edit.whole(t0 + 1), beats[24], beats[56]))[0];
+    assert(c.jump && c.tempo < 1, JSON.stringify(c));
   });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

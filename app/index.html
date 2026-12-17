@@ -30,6 +30,7 @@
 <symbol id="i-zoom-out" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/><line x1="8" x2="14" y1="11" y2="11"/></symbol>
 <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></symbol>
 <symbol id="i-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+<symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
 <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
 <symbol id="i-trending-down" viewBox="0 0 24 24"><polyline points="22 17 13.5 8.5 8.5 13.5 2 7"/><polyline points="16 17 22 17 22 11"/></symbol>
 <symbol id="i-save" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></symbol>
@@ -44,6 +45,7 @@
     <span class="chip" id="chipEngine" title="How the beats were found"></span>
     <span class="chip mono" id="chipBpm"></span>
     <span class="chip" id="chipMeter"></span>
+    <span class="chip" id="chipKey" title="The song's main key"></span>
   </div>
   <button class="btn primary" id="btnOpen"><svg><use href="#i-folder-open"/></svg>Open song</button>
 </header>
@@ -81,6 +83,7 @@
           <button class="btn small icon" id="btnZoomOut" title="Show more counts (Ctrl -)"><svg><use href="#i-zoom-out"/></svg></button>
           <span class="seg-label mono" id="zoomLabel">4 eights</span>
           <button class="btn small icon" id="btnZoomIn" title="Show fewer counts (Ctrl =)"><svg><use href="#i-zoom-in"/></svg></button>
+          <button class="btn small" id="btnZoomAll" title="See the whole song at once, or go back (Ctrl 0)"><svg><use href="#i-maximize"/></svg>Whole song</button>
         </div>
       </div>
       <canvas id="cv" class="counts-cv"></canvas>
@@ -131,6 +134,7 @@
         <div class="joins" id="joinBox">
           <span id="joinInfo" class="muted">No edits yet. The original song is never changed.</span>
           <div class="spacer"></div>
+          <button class="btn small warn" id="edTry" hidden title="Move this join a few 8-counts earlier or later, to a spot where both sides match (T)"><svg><use href="#i-arrow-right-left"/></svg>Try another spot</button>
           <button class="btn small" id="edHear" title="Play a few seconds around the next join (J)" disabled><svg><use href="#i-headphones"/></svg>Hear the next join</button>
           <button class="btn small" id="edOriginal" title="Back to the whole song as it was" disabled>Original song</button>
         </div>
@@ -145,6 +149,7 @@
 </main>
 <script src="js/counts.js"></script>
 <script src="js/edit.js"></script>
+<script src="js/keys.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

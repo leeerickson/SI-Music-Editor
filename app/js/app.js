@@ -7,7 +7,7 @@
   const $ = id => document.getElementById(id);
   const api = window.sme;
   const TAPES = ['#F2C200', '#E8508A', '#19A7BC', '#45A852', '#F07B24', '#9A6BF7'];
-  const ZOOMS = [1, 2, 4, 8, 16];
+  const ZOOMS = [1, 2, 4, 8, 16, 32, Infinity];   // eights on screen; Infinity = the whole song
   const CACHE_VERSION = 2; // 2: beats lined up with the drum attacks (0.1.1)
 
   const S = {
@@ -17,6 +17,9 @@
     map: null,           // the beat map of the edited song: what's on screen
     srcIndex: [],        // edited beat -> song beat
     joins: [],           // [{ t, xfade, gainDb }] edited times
+    chroma: null,        // pitch classes of every song beat (keys.js), and the keys of the song's 8-counts
+    keys: null,
+    checks: [],          // for every join: do the keys and the tempo match on both sides?
     mode: null,          // 'move' while waiting for the click that says where the selection goes
     detected: null,      // the song's map as first found
     engine: '', note: '',
@@ -132,7 +135,14 @@
 
   /** Make the edited song from the song and the edit: its beat map, its audio, its waveform. */
   let renderedFor = null;
+  let chromaFor = null;
   function rebuild() {
+    if (chromaFor !== S.srcMap.beats) {     // a new beat list (a new song, or double / half / steady time)
+      chromaFor = S.srcMap.beats;
+      S.chroma = Keys.chroma(S.song.srcCh, S.song.src.sampleRate, S.srcMap.beats);
+      S.keys = Keys.sections(S.srcMap, S.chroma);
+    }
+    S.checks = Keys.checkJoins(S.srcMap, S.chroma, S.edit);
     const d = Edit.deriveMap(S.srcMap, S.edit, S.song.src.duration);
     S.map = d.map; S.srcIndex = d.srcIndex;
     const key = JSON.stringify(S.edit);
@@ -181,8 +191,11 @@
     $('songMeta').textContent = `${edited ? `edited ${fmt(S.song.duration, 0)}, was ${fmt(b.duration, 0)}` : fmt(b.duration, 0)} · ${b.numberOfChannels === 1 ? 'mono' : 'stereo'} · ${(b.sampleRate / 1000).toFixed(b.sampleRate % 1000 ? 1 : 0)} kHz`;
     $('tLen').textContent = fmt(S.song.duration);
     const nj = S.joins.length;
+    const bad = S.checks.filter(c => c.clash || c.jump);
     $('joinInfo').innerHTML = !edited ? 'No edits yet. The original song file is never changed.'
-      : `<b>${nj} join${nj === 1 ? '' : 's'}</b>${S.edit.fadeOut ? ' and a fade-out ending' : ''}. Each join is on the beat, just before the drum hit.`;
+      : `<b>${nj} join${nj === 1 ? '' : 's'}</b>${S.edit.fadeOut ? ' and a fade-out ending' : ''}. Each join is on the beat, just before the drum hit.`
+        + (bad.length ? bad.slice(0, 2).map(c => `<span class="join-warn">${warnText(c)}</span>`).join('') : nj ? ' The keys and the tempo match at every join.' : '');
+    $('edTry').hidden = !bad.length;
     $('edHear').disabled = !nj; $('edOriginal').disabled = !edited;
     $('undoLabel').textContent = S.undo.length ? 'Undo: ' + S.undo[S.undo.length - 1].label : '';
     const t = Counts.tempo(S.map);
@@ -191,6 +204,7 @@
     ce.className = 'chip ' + (S.engine === 'beat-this' ? 'model' : 'classic');
     $('chipBpm').textContent = `${t.bpm.toFixed(1)} BPM`;
     $('chipMeter').textContent = S.map.meter === 3 ? '3/4, counts of 6' : '4/4, counts of 8';
+    $('chipKey').textContent = S.keys && S.keys.song >= 0 ? Keys.keyName(S.keys.song) : 'Key unclear';
     const steady = t.drift < 2.5;
     $('tempoInfo').innerHTML = `<b>${t.bpm.toFixed(1)} BPM</b>, ${steady ? 'steady' : `the tempo moves about ${t.drift.toFixed(0)}% (a live band, or a song that builds)`}. ${S.map.beats.length} beats, ${countPhrases()} ${S.lay.P === 6 ? 'six' : 'eight'}-counts.`;
     $('fxOne').disabled = $('fxRestart').disabled = S.pick < 0;
@@ -199,8 +213,23 @@
     $('btnRedo').title = S.redo.length ? `Redo ${S.redo[S.redo.length - 1].label} (Ctrl Y)` : 'Redo (Ctrl Y)';
     for (const id of ['edCut', 'edMove', 'edRepeat', 'edFade']) $(id).disabled = !S.sel;
     $('edMove').classList.toggle('lit', S.mode === 'move'); cv.classList.toggle('moving', S.mode === 'move');
-    $('zoomLabel').textContent = `${ZOOMS[S.view.zoom]} ${S.lay.P === 6 ? 'six' : 'eight'}${ZOOMS[S.view.zoom] > 1 ? 's' : ''}`;
+    const zw = ZOOMS[S.view.zoom];
+    $('zoomLabel').textContent = !isFinite(zw) ? 'Whole song' : `${zw} ${S.lay.P === 6 ? 'six' : 'eight'}${zw > 1 ? 's' : ''}`;
+    $('btnZoomAll').classList.toggle('lit', !isFinite(zw));
+    $('btnZoomOut').disabled = S.view.zoom === ZOOMS.length - 1; $('btnZoomIn').disabled = S.view.zoom === 0;
     selInfo(); draw();
+  }
+  function warnText(c) {
+    const at = fmt(c.t, 0);
+    if (c.clash) return `<b>The join at ${at}</b> goes ${c.keyA >= 0 && c.keyB >= 0 && c.keyA !== c.keyB ? `from ${Keys.keyName(c.keyA)} into ${Keys.keyName(c.keyB)}` : 'into music in a different key'}: it may sound like a sudden key change.`;
+    return `<b>The join at ${at}</b> goes into ${c.tempo > 1 ? 'slower' : 'faster'} music: the tempo changes ${Math.abs((1 / c.tempo - 1) * 100).toFixed(0)}% there.`;
+  }
+  /** The key of the song 8-count that edited beat i comes from. */
+  function keyAt(i) {
+    if (!S.keys) return -1;
+    const si = S.srcIndex[i], st = S.keys.starts;
+    let lo = 0, hi = st.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (st[m] <= si) lo = m; else hi = m - 1; }
+    return S.keys.key[lo];
   }
   const countPhrases = () => { let n = 0; for (let i = 0; i < S.lay.count.length; i++) if (S.lay.count[i] === 1 && S.lay.phrase[i] >= 0) n++; return n; };
   function fmt(t, dec = 1) { t = Math.max(0, t); const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(dec).padStart(dec ? 3 + dec : 2, '0')}`; }
@@ -271,6 +300,14 @@
       if (startAt >= 0 && startAt + n - 1 < S.map.beats.length) { S.sel = { a: startAt, b: startAt + n - 1 }; refresh(); }
     },
     original: () => applyEdit(() => Edit.whole(S.song.src.duration), 'back to the original song'),
+    another: () => {
+      const bad = S.checks.filter(c => c.clash || c.jump); if (!bad.length) return;
+      const t = now(), c = bad.find(b => b.t >= t - 3) || bad[0];
+      const alt = Keys.anotherSpot(S.srcMap, S.chroma, S.edit, c.index);
+      if (!alt) { flash(`No better spot within 4 ${S.lay.P === 6 ? 'six' : 'eight'}s of the join at ${fmt(c.t, 0)}. Undo it, or pick another place.`); return; }
+      applyEdit(() => alt.edit, `move the join ${Math.abs(alt.shift)} ${S.lay.P === 6 ? 'six' : 'eight'}${Math.abs(alt.shift) > 1 ? 's' : ''} ${alt.shift > 0 ? 'later' : 'earlier'}`);
+      const j = S.joins[c.index - 1]; if (j) { S.view.start = j.t - span() / 2; viewClamp(); play(Math.max(0, j.t - 2.5)); }
+    },
   };
   /** Where a move would put the selection, for a click at edited time t: before the nearest 1 (or the nearest beat). */
   function dropAt(t) {
@@ -309,6 +346,7 @@
   function fit(c) { const r = c.getBoundingClientRect(), d = window.devicePixelRatio || 1; const w = Math.round(r.width * d), h = Math.round(r.height * d); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } return d; }
   function span() { // seconds shown in the counts lane
     const t = Counts.tempo(S.map), per = t.bpm ? 60 / t.bpm : 0.5;
+    if (!isFinite(ZOOMS[S.view.zoom])) return S.song.duration;
     return Math.min(S.song.duration, ZOOMS[S.view.zoom] * S.lay.P * per + per * 0.5);
   }
   function viewClamp() { const sp = span(); S.view.start = Math.max(0, Math.min(S.view.start, S.song.duration - sp)); }
@@ -343,7 +381,11 @@
       g.fillStyle = col; g.globalAlpha = lay.phrase[i] < 0 ? 0.35 : 0.9; g.fillRect(xa + 1 * d, 2 * d, xb - xa - 2 * d, band - 6 * d);
       g.globalAlpha = 0.055; g.fillRect(xa, band, xb - xa, H - band);
       g.globalAlpha = 1; g.fillStyle = '#0E1119'; g.font = `700 ${12 * d}px Archivo, sans-serif`; g.textBaseline = 'middle'; g.textAlign = 'left';
-      if (xb - xa > 60 * d) g.fillText(phraseName(i).toUpperCase(), Math.max(xa, 0) + 8 * d, band / 2);
+      let label = phraseName(i).toUpperCase();
+      const k = keyAt(i), kp = i > 0 ? keyAt(i - 1) : -2;
+      if (k >= 0 && k !== kp && S.keys.key.some(v => v !== S.keys.key[0])) label += `  ·  ${Keys.keyName(k)}`;
+      if (xb - xa > 60 * d) g.fillText(label, Math.max(xa, 0) + 8 * d, band / 2);
+      else if (xb - xa > 22 * d && lay.phrase[i] >= 0) { g.textAlign = 'center'; g.fillText(String(lay.phrase[i] + 1), (xa + xb) / 2, band / 2); }
     }
     // selection
     if (S.sel) {
@@ -364,10 +406,17 @@
     }
     // beat lines and counts
     g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    const beatPx = B.length > 1 ? (B[Math.min(B.length - 1, first + 1)] - B[first]) / sp * W : W, dense = beatPx < 16 * d;
     for (let i = first; i <= last; i++) {
       const xi = x(B[i]), c = lay.count[i];
       if (xi < -40 * d || xi > W + 40 * d) continue;
       const one = c === 1, half = c === lay.P / 2 + 1, col = TAPES[(((lay.phrase[i] % 6) + 6) % 6)];
+      if (dense) {   // zoomed far out: only the 1s, as thin lines
+        if (!one && i !== S.pick) continue;
+        g.strokeStyle = one ? col : '#fff'; g.lineWidth = 1.5 * d; g.beginPath(); g.moveTo(xi, band); g.lineTo(xi, H); g.stroke();
+        if (beatPx * lay.P > 26 * d && one) { g.fillStyle = col; g.font = `800 ${14 * d}px "JetBrains Mono", monospace`; g.fillText('1', xi, numY); }
+        continue;
+      }
       g.strokeStyle = one ? col : half ? 'rgba(233,236,245,.55)' : 'rgba(233,236,245,.22)';
       g.lineWidth = (one ? 3 : half ? 1.5 : 1) * d;
       g.beginPath(); g.moveTo(xi, one ? band : waveTop - 4 * d); g.lineTo(xi, H); g.stroke();
@@ -380,12 +429,13 @@
       }
     }
     // joins: where two pieces of the song meet
-    for (const j of S.joins) {
+    for (let q = 0; q < S.joins.length; q++) {
+      const j = S.joins[q], ck = S.checks[q] || {}, warn = ck.clash || ck.jump, col = warn ? '#F5B83D' : '#E9ECF5';
       const xj = x(j.t); if (xj < -20 * d || xj > W + 20 * d) continue;
-      g.strokeStyle = '#E9ECF5'; g.globalAlpha = 0.8; g.lineWidth = 1.5 * d; g.setLineDash([3 * d, 4 * d]);
+      g.strokeStyle = col; g.globalAlpha = 0.8; g.lineWidth = 1.5 * d; g.setLineDash([3 * d, 4 * d]);
       g.beginPath(); g.moveTo(xj, waveTop); g.lineTo(xj, H); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
-      g.fillStyle = '#E9ECF5'; g.beginPath(); g.moveTo(xj - 6 * d, H); g.lineTo(xj, H - 8 * d); g.lineTo(xj + 6 * d, H); g.fill();
-      g.font = `600 ${10.5 * d}px Inter, sans-serif`; g.textAlign = 'left'; g.fillText('JOIN', xj + 8 * d, H - 3 * d); g.textAlign = 'center';
+      g.fillStyle = col; g.beginPath(); g.moveTo(xj - 6 * d, H); g.lineTo(xj, H - 8 * d); g.lineTo(xj + 6 * d, H); g.fill();
+      g.font = `600 ${10.5 * d}px Inter, sans-serif`; g.textAlign = 'left'; g.fillText(ck.clash ? 'JOIN · KEY CHANGE?' : ck.jump ? 'JOIN · TEMPO?' : 'JOIN', xj + 8 * d, H - 3 * d); g.textAlign = 'center';
     }
     if (S.mode === 'move' && moveHover >= 0) {
       const xm = moveHover < B.length ? x(B[moveHover]) : x(S.song.duration);
@@ -413,7 +463,7 @@
       let lo = 0, hi = 0; for (let k = Math.floor(px * per); k < Math.floor((px + 1) * per); k++) { if (pk.mn[k] < lo) lo = pk.mn[k]; if (pk.mx[k] > hi) hi = pk.mx[k]; }
       g.fillStyle = px / W * dur < now() ? '#8F89FF' : '#4a5470'; g.fillRect(px, mid - hi * h, 1, Math.max(1, (hi - lo) * h));
     }
-    g.fillStyle = '#E9ECF5'; for (const j of S.joins) g.fillRect(x(j.t) - d, 0, 2 * d, 6 * d);
+    S.joins.forEach((j, q) => { const ck = S.checks[q] || {}; g.fillStyle = ck.clash || ck.jump ? '#F5B83D' : '#E9ECF5'; g.fillRect(x(j.t) - d, 0, 2 * d, 6 * d); });
     if (S.edit.fadeOut) { const xf = x(S.song.duration - S.edit.fadeOut); const gr = g.createLinearGradient(xf, 0, W, 0); gr.addColorStop(0, 'rgba(14,17,25,0)'); gr.addColorStop(1, 'rgba(14,17,25,.75)'); g.fillStyle = gr; g.fillRect(xf, 0, W - xf, H - strip); }
     const xa = x(S.view.start), xb = x(S.view.start + span());
     g.strokeStyle = 'rgba(233,236,245,.8)'; g.lineWidth = 1.5 * d; g.strokeRect(xa, 1, xb - xa, H - 2); g.fillStyle = 'rgba(233,236,245,.07)'; g.fillRect(xa, 0, xb - xa, H);
@@ -473,6 +523,13 @@
   $('btnPlay').onclick = () => playing ? (stop(), draw()) : play();
   $('btnHome').onclick = () => { seek(0); S.view.start = 0; draw(); };
   $('btnZoomIn').onclick = () => zoom(-1); $('btnZoomOut').onclick = () => zoom(1);
+  let zoomBefore = 2;
+  function zoomAll() {
+    if (!S.map) return;
+    if (isFinite(ZOOMS[S.view.zoom])) { zoomBefore = S.view.zoom; S.view.zoom = ZOOMS.length - 1; S.view.start = 0; refresh(); }
+    else { S.view.zoom = zoomBefore; const t = now(), sp = span(); S.view.start = t - sp * 0.3; refresh(); }
+  }
+  $('btnZoomAll').onclick = zoomAll;
   $('btnUndo').onclick = undo; $('btnRedo').onclick = redo;
   $('fxOne').onclick = fixes.one; $('fxRestart').onclick = fixes.restart; $('fxDouble').onclick = fixes.double;
   $('fxHalf').onclick = fixes.half; $('fxSteady').onclick = fixes.steady; $('fxReset').onclick = fixes.reset;
@@ -480,7 +537,7 @@
   $('clickVol').oninput = e => { audio(); clickGain.gain.value = +e.target.value; };
   $('btnExport').onclick = exportCounts;
   $('edCut').onclick = edits.cut; $('edMove').onclick = edits.move; $('edRepeat').onclick = edits.repeat; $('edFade').onclick = edits.fade;
-  $('edOriginal').onclick = edits.original; $('edHear').onclick = hearJoin; $('btnSave').onclick = saveSong;
+  $('edOriginal').onclick = edits.original; $('edTry').onclick = edits.another; $('edHear').onclick = hearJoin; $('btnSave').onclick = saveSong;
   $('chkSnap').onchange = () => { if (S.sel && S.map) S.sel = snapSel(S.sel.a, S.sel.b); refresh(); };
   async function exportCounts() { if (!S.map) return; await api.saveText(S.song.name.replace(/\.[^.]+$/, '') + ' counts.txt', Counts.asText(S.map, S.song.name)); }
   document.addEventListener('keydown', e => {
@@ -493,6 +550,7 @@
     else if ((e.key === 'd' || e.key === 'D') && (e.ctrlKey || e.metaKey) && S.sel) { e.preventDefault(); edits.repeat(); }
     else if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey && S.sel) edits.move();
     else if ((e.key === 'j' || e.key === 'J') && !e.ctrlKey && !e.metaKey) hearJoin();
+    else if ((e.key === 't' || e.key === 'T') && !e.ctrlKey && !e.metaKey) edits.another();
     else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && S.map) {
       e.preventDefault();
       const dir = e.key === 'ArrowRight' ? 1 : -1, step = e.shiftKey ? S.lay.P : 1;
@@ -503,10 +561,10 @@
   });
   api.onMenu(cmd => ({
     open: pickFile, 'export-counts': exportCounts, 'save-song': saveSong, undo, redo,
-    cut: edits.cut, move: edits.move, repeat: edits.repeat, 'fade-out': edits.fade, original: edits.original, 'hear-join': hearJoin,
+    cut: edits.cut, move: edits.move, repeat: edits.repeat, 'fade-out': edits.fade, original: edits.original, 'hear-join': hearJoin, 'another-spot': edits.another,
     'set-one': fixes.one, 'restart-here': fixes.restart, double: fixes.double, half: fixes.half, steady: fixes.steady,
     reanalyse: async () => { if (!S.song) return; stop(); await analyse(); S.undo = []; S.redo = []; rebuild(); showEditor(); },
-    'zoom-in': () => zoom(-1), 'zoom-out': () => zoom(1),
+    'zoom-in': () => zoom(-1), 'zoom-out': () => zoom(1), 'zoom-all': zoomAll,
   }[cmd] || (() => {}))());
   api.onOpenFile(open);
   const drop = $('drop');

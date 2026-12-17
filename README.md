@@ -4,7 +4,7 @@ A music editor for dance teachers. Open a song, see it in counts of 8, highlight
 
 Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Workbook, SI Class Player, SI Storage, SI Screensaver).
 
-## What works now (0.2)
+## What works now (0.3)
 
 - **Beat mapping** with [Beat This!](https://github.com/CPJKU/beat_this) (ISMIR 2024, MIT licence), run inside the app with onnxruntime-web; no internet needed. A simpler onset-based beat finder takes over if the model can't run.
 - **Counts of 8** drawn on the waveform, each 8 in its own colour, the 1s as tall lines. 3/4 songs are counted in 6s. A short bar restarts the count at the next bar.
@@ -13,8 +13,10 @@ Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Work
 - **Counts as text** (File, Save Counts As Text).
 - **Cut, Move, Repeat and Fade out** whole 8-counts (or any counts, with "Whole eights" off). The original file is never changed: an edit is a list of pieces of the song. At each join both pieces are lined up on the beat, cut just before the drum hit, crossfaded (12 ms over a hit, 50 ms for soft music) and gently level matched, so the beat and the counts carry on evenly. Join markers, "Hear the next join" (J), undo for every edit, and the edit is remembered per song.
 - **Save edited song** as a 24-bit WAV at the song's own sample rate (Ctrl S).
+- **Keys** (`app/js/keys.js`): the key of every 8-count (chroma with tuning correction, Krumhansl-Kessler profiles, named only when the music is clear about it), the song's key, and the places where the song changes key. Every join is checked: the harmony of the two 8-counts before it against the two after it (compared with how much the song itself changes from one 8 to the next) and the tempo on both sides. A join that would sound like a sudden key change or tempo jump is marked, and **Try another spot** (T) moves it a few 8-counts earlier or later, cutting the same amount, to where both sides match.
+- **Whole song** view (Ctrl 0), and zoom from one 8 to 32.
 
-Next: key and tempo checks at joins with "Try another spot", MP3 export, finding a song to buy from a Spotify link, then Audio Fixer and Mid Verb.
+Next: MP3 export, finding a song to buy from a Spotify link, then Audio Fixer and Mid Verb.
 
 ## Development
 

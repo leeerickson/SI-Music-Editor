@@ -42,6 +42,7 @@ function buildMenu() {
       { label: 'Repeat the Selection', accelerator: 'CmdOrCtrl+D', registerAccelerator: false, click: () => send('menu', 'repeat') },
       { label: 'Fade Out over the Selection', click: () => send('menu', 'fade-out') },
       { label: 'Hear the Next Join', accelerator: 'J', registerAccelerator: false, click: () => send('menu', 'hear-join') },
+      { label: 'Try Another Spot for the Join', accelerator: 'T', registerAccelerator: false, click: () => send('menu', 'another-spot') },
       { label: 'Back to the Original Song', click: () => send('menu', 'original') },
       { type: 'separator' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
     ] },
@@ -57,6 +58,7 @@ function buildMenu() {
     { label: 'View', submenu: [
       { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => send('menu', 'zoom-in') },
       { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => send('menu', 'zoom-out') },
+      { label: 'Show the Whole Song', accelerator: 'CmdOrCtrl+0', click: () => send('menu', 'zoom-all') },
       { type: 'separator' }, { role: 'togglefullscreen' }, { role: 'toggleDevTools' },
     ] },
     { label: 'Help', submenu: [

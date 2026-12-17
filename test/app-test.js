@@ -57,6 +57,10 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   await t('zoom shows more eights', async () => {
     await w.click('#btnZoomOut'); assert.strictEqual(await w.locator('#zoomLabel').innerText(), '8 eights');
     await w.click('#btnZoomIn');
+    await w.click('#btnZoomAll'); assert.strictEqual(await w.locator('#zoomLabel').innerText(), 'Whole song');
+    assert(await w.evaluate(() => { const S = window.SME; return S.view.start === 0 && Math.abs(S.view.zoom - 6) < 1e-9; }));
+    await shot(w, '04b-whole-song');
+    await w.click('#btnZoomAll'); assert.strictEqual(await w.locator('#zoomLabel').innerText(), '4 eights');
   });
   await t('plays, with the count-along click', async () => {
     await w.check('#chkClick', { force: true });
@@ -96,6 +100,8 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert.strictEqual(st.n, orig.n - 8); assert.strictEqual(st.joins, 1); assert.strictEqual(runOn(st.c), '');
     assert(even(st) < 0.03, 'beats uneven by ' + even(st));
     assert(/1 join/.test(await w.locator('#joinInfo').innerText()));
+    assert.strictEqual(await w.evaluate(() => window.SME.checks.length), 1);
+    assert(/major|minor|unclear/.test(await w.locator('#chipKey').innerText()));
     await shot(w, '07-cut');
     await w.click('#btnUndo');
     const u = await state(); assert(Math.abs(u.dur - orig.dur) < 1e-6); assert.strictEqual(u.joins, 0);
