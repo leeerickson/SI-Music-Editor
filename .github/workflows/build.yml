@@ -175,7 +175,8 @@ jobs:
         with:
           path: out
       - name: Checksums
-        run: cd out && sha256sum si-music-editor-windows/*.exe si-music-editor-mac/*.dmg | sed 's#  [^ ]*/#  #' > SHA256SUMS.txt && cat SHA256SUMS.txt
+        run: |
+          cd out && sha256sum si-music-editor-windows/*.exe si-music-editor-mac/*.dmg | sed 's#  [^ ]*/#  #' > SHA256SUMS.txt && cat SHA256SUMS.txt
       - id: ver
         run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@v2
