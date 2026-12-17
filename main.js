@@ -1,0 +1,125 @@
+// SI Music Editor: Electron main process. Window, menus, file dialogs, the analysis cache, and the beat model
+// (run in a utility process so a 20-second analysis never freezes the window).
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, utilityProcess } = require('electron');
+const path = require('path'), fs = require('fs'), crypto = require('crypto');
+const pkg = require('./package.json');
+
+const AUDIO_EXT = ['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'aif', 'aiff', 'wma', 'webm'];
+let win = null, analyser = null;
+const cacheDir = () => { const d = path.join(app.getPath('userData'), 'songs'); fs.mkdirSync(d, { recursive: true }); return d; };
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1360, height: 860, minWidth: 980, minHeight: 620, backgroundColor: '#0E1119', show: false,
+    title: pkg.productName, icon: path.join(__dirname, 'app', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+  });
+  win.loadFile(path.join(__dirname, 'app', 'index.html'));
+  win.once('ready-to-show', () => { if (!process.env.SME_HIDDEN) win.show(); });
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', e => e.preventDefault());
+  win.on('closed', () => { win = null; });
+}
+
+const send = (ch, ...a) => { if (win && !win.isDestroyed()) win.webContents.send(ch, ...a); };
+function buildMenu() {
+  const isMac = process.platform === 'darwin';
+  const t = [
+    ...(isMac ? [{ role: 'appMenu' }] : []),
+    { label: 'File', submenu: [
+      { label: 'Open Song…', accelerator: 'CmdOrCtrl+O', click: () => send('menu', 'open') },
+      { label: 'Save Counts As Text…', accelerator: 'CmdOrCtrl+Shift+E', click: () => send('menu', 'export-counts') },
+      { type: 'separator' }, isMac ? { role: 'close' } : { role: 'quit' },
+    ] },
+    { label: 'Edit', submenu: [
+      { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: () => send('menu', 'undo') },
+      { label: 'Redo', accelerator: isMac ? 'Cmd+Shift+Z' : 'Ctrl+Y', click: () => send('menu', 'redo') },
+      { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
+    ] },
+    { label: 'Counts', submenu: [
+      { label: 'Make the Selected Beat the 1', accelerator: '1', registerAccelerator: false, click: () => send('menu', 'set-one') },
+      { label: 'Restart the Count Here', click: () => send('menu', 'restart-here') },
+      { label: 'Double Time', click: () => send('menu', 'double') },
+      { label: 'Half Time', click: () => send('menu', 'half') },
+      { label: 'Steady Tempo', click: () => send('menu', 'steady') },
+      { type: 'separator' },
+      { label: 'Map the Beats Again', click: () => send('menu', 'reanalyse') },
+    ] },
+    { label: 'View', submenu: [
+      { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => send('menu', 'zoom-in') },
+      { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => send('menu', 'zoom-out') },
+      { type: 'separator' }, { role: 'togglefullscreen' }, { role: 'toggleDevTools' },
+    ] },
+    { label: 'Help', submenu: [
+      { label: 'About SI Music Editor', click: () => dialog.showMessageBox(win, { type: 'info', title: 'About', message: `${pkg.productName} ${pkg.version}`, detail: `${buildInfo()}\n\nBeat mapping: Beat This! (Foscarin, Schlüter, Widmer, ISMIR 2024), MIT licence.\nGPL-3.0.` }) },
+    ] },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(t));
+}
+function buildInfo() {
+  try { const b = JSON.parse(fs.readFileSync(path.join(__dirname, 'app', 'build-info.json'), 'utf8')); return `Build ${b.build} (${b.commit})`; } catch (_) { return 'Development build'; }
+}
+
+// ---------- the beat model, in a utility process ----------
+function getAnalyser() {
+  if (analyser) return analyser;
+  const child = utilityProcess.fork(path.join(__dirname, 'analyser.js'), [], { serviceName: 'SI Music Editor beat mapping' });
+  const pending = new Map(); let seq = 0;
+  child.on('message', m => {
+    const p = pending.get(m.id); if (!p) return;
+    if (m.progress != null) { p.onProgress && p.onProgress(m.progress, m.stage); return; }
+    pending.delete(m.id); m.error ? p.reject(new Error(m.error)) : p.resolve(m.result);
+  });
+  child.on('exit', () => { for (const p of pending.values()) p.reject(new Error('The beat mapper stopped.')); pending.clear(); analyser = null; });
+  analyser = {
+    run(samples, opts, onProgress) {
+      const id = ++seq;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject, onProgress });
+        child.postMessage({ id, cmd: 'analyse', samples, opts: { ...opts, modelDir: modelDir() } });
+      });
+    },
+  };
+  return analyser;
+}
+function modelDir() {
+  const d = path.join(__dirname, 'app', 'models');
+  return d.replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
+}
+
+ipcMain.handle('song:pick', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Open a song', properties: ['openFile'], filters: [{ name: 'Music', extensions: AUDIO_EXT }, { name: 'All files', extensions: ['*'] }] });
+  return r.canceled ? null : r.filePaths[0];
+});
+ipcMain.handle('song:read', async (_e, file) => {
+  const buf = await fs.promises.readFile(file);
+  const hash = crypto.createHash('sha1').update(buf).digest('hex');
+  return { name: path.basename(file), path: file, hash, bytes: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
+});
+ipcMain.handle('cache:get', async (_e, hash) => {
+  if (!/^[0-9a-f]{40}$/.test(hash)) return null;
+  try { return JSON.parse(await fs.promises.readFile(path.join(cacheDir(), hash + '.json'), 'utf8')); } catch (_) { return null; }
+});
+ipcMain.handle('cache:put', async (_e, hash, data) => {
+  if (!/^[0-9a-f]{40}$/.test(hash)) return false;
+  await fs.promises.writeFile(path.join(cacheDir(), hash + '.json'), JSON.stringify(data));
+  return true;
+});
+ipcMain.handle('analyse', async (e, samples, opts) => {
+  return getAnalyser().run(samples, opts || {}, (p, stage) => { if (!e.sender.isDestroyed()) e.sender.send('analyse:progress', p, stage); });
+});
+ipcMain.handle('save:text', async (_e, suggested, text) => {
+  const r = await dialog.showSaveDialog(win, { title: 'Save counts', defaultPath: suggested, filters: [{ name: 'Text', extensions: ['txt'] }] });
+  if (r.canceled || !r.filePath) return null;
+  await fs.promises.writeFile(r.filePath, text);
+  return r.filePath;
+});
+ipcMain.handle('app:info', () => ({ version: pkg.version, build: buildInfo(), platform: process.platform }));
+
+app.whenReady().then(() => {
+  buildMenu(); createWindow();
+  const arg = process.argv.slice(app.isPackaged ? 1 : 2).find(a => AUDIO_EXT.includes(path.extname(a).slice(1).toLowerCase()));
+  if (arg) win.webContents.once('did-finish-load', () => send('open-file', path.resolve(arg)));
+  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+});
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

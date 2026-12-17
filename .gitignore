@@ -4,3 +4,4 @@ model-out/
 app/models/*.onnx
 app/build-info.json
 .DS_Store
+test/ref/

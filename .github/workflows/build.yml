@@ -1,0 +1,196 @@
+name: SI Music Editor build
+# Tests and builds the app for Windows and macOS on every push. Pushes to main also publish a prerelease
+# (v<version>-build<run>) with the installers.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths-ignore: ['tools/export_beat_this.py', '.github/workflows/model.yml', '**.md']
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install (the Electron download is retried)
+        run: |
+          npm ci --ignore-scripts
+          node build/ci-install.js
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      - name: Get the beat model and the test reference data
+        run: node build/get-model.js --ref
+      - name: Test (beat mapping against Beat This! itself, then the app)
+        run: npm test
+        timeout-minutes: 15
+      # Code signing with Microsoft Artifact Signing, as for Recital Show Player. Turned on by the repository
+      # variable AZURE_SIGNING_ACCOUNT; until it is set, the build is made unsigned.
+      # Needs: secrets AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET and variables AZURE_SIGNING_ENDPOINT,
+      # AZURE_SIGNING_ACCOUNT, AZURE_CERT_PROFILE.
+      - name: Stamp the build number into the app
+        shell: bash
+        run: echo "{\"build\":${{ github.run_number }},\"commit\":\"${GITHUB_SHA::7}\"}" > app/build-info.json
+      - name: Package the app
+        run: npm run pack:win
+      - name: Sign the app's program files (Microsoft Artifact Signing)
+        if: vars.AZURE_SIGNING_ACCOUNT != ''
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERT_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist\win-unpacked
+          files-folder-filter: exe,dll,node
+          files-folder-recurse: true
+          files-folder-depth: 8
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: SI Music Editor
+      - name: Build the installer and portable app (signed the same way when signing is set up)
+        shell: pwsh
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          SIGN_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          SIGN_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          SIGN_PROFILE: ${{ vars.AZURE_CERT_PROFILE }}
+        run: |
+          $a = @('--win', '--x64', '--prepackaged', 'dist/win-unpacked', '--publish', 'never')
+          if ($env:SIGN_ACCOUNT) {
+            $a += "-c.win.azureSignOptions.endpoint=$env:SIGN_ENDPOINT"
+            $a += "-c.win.azureSignOptions.codeSigningAccountName=$env:SIGN_ACCOUNT"
+            $a += "-c.win.azureSignOptions.certificateProfileName=$env:SIGN_PROFILE"
+            $a += "-c.win.signAndEditExecutable=true"
+          }
+          npx electron-builder @a
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check every signature
+        if: vars.AZURE_SIGNING_ACCOUNT != ''
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem dist\*.exe) + @(Get-ChildItem -Recurse dist\win-unpacked -Include *.exe, *.dll)
+          $bad = 0
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            Write-Host ("{0,-8} {1}  ({2})" -f $sig.Status, $f.Name, $sig.SignerCertificate.Subject)
+            if ($sig.Status -ne 'Valid') { $bad++ }
+          }
+          if ($bad) { Write-Error "$bad file(s) are not signed"; exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: si-music-editor-windows
+          path: dist/*.exe
+  mac:
+    runs-on: macos-latest
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      CSC_IDENTITY_AUTO_DISCOVERY: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install (the Electron download is retried)
+        run: |
+          npm ci --ignore-scripts
+          node build/ci-install.js
+      - name: Get the beat model and the test reference data
+        run: node build/get-model.js --ref
+      - name: Test on macOS
+        run: npm test
+        timeout-minutes: 15
+      # Apple signing and notarization, as for Recital Show Player. Turned on by the repository variable
+      # APPLE_TEAM_ID. Needs secrets MACOS_CERT_P12 (base64 Developer ID Application .p12), MACOS_CERT_PASSWORD,
+      # APPLE_API_KEY_P8, APPLE_API_KEY_ID, APPLE_API_ISSUER_ID.
+      - name: Load the Mac certificate into a keychain (names and dates only are printed, never the secret)
+        if: vars.APPLE_TEAM_ID != ''
+        env:
+          P12: ${{ secrets.MACOS_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          f="$RUNNER_TEMP/cert.p12"; printf '%s' "$P12" | base64 --decode > "$f" || { echo "MACOS_CERT_P12 isn't base64 text"; exit 1; }
+          o=(-in "$f" -passin env:P12_PASSWORD); openssl pkcs12 "${o[@]}" -nokeys -noout 2>/dev/null || o+=(-legacy)
+          if ! openssl pkcs12 "${o[@]}" -nokeys -noout 2>/dev/null; then echo "Can't open it: the password (MACOS_CERT_PASSWORD) is wrong, or the file is damaged."; rm -f "$f"; exit 1; fi
+          openssl pkcs12 "${o[@]}" -nokeys 2>/dev/null | openssl x509 -noout -subject -enddate
+          kc="$RUNNER_TEMP/signing.keychain-db"; kp="$(openssl rand -hex 24)"
+          security create-keychain -p "$kp" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kp" "$kc"
+          security import "$f" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productbuild
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kp" "$kc" > /dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          rm -f "$f"
+          security find-identity -v -p codesigning "$kc"
+      - name: Stamp the build number into the app
+        shell: bash
+        run: echo "{\"build\":${{ github.run_number }},\"commit\":\"${GITHUB_SHA::7}\"}" > app/build-info.json
+      - name: Build the Mac app (signed and notarized by Apple when signing is set up)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ vars.APPLE_TEAM_ID != '' }}
+          MAC_SIGN: ${{ vars.APPLE_TEAM_ID != '' && '1' || '' }}
+          API_KEY_P8: ${{ vars.APPLE_TEAM_ID != '' && secrets.APPLE_API_KEY_P8 || '' }}
+          APPLE_API_KEY_ID: ${{ vars.APPLE_TEAM_ID != '' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ vars.APPLE_TEAM_ID != '' && secrets.APPLE_API_ISSUER_ID || '' }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$API_KEY_P8" ]; then
+            key="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+            if printf '%s' "$API_KEY_P8" | grep -q 'BEGIN PRIVATE KEY'; then printf '%s\n' "$API_KEY_P8" > "$key"
+            else printf '%s' "$API_KEY_P8" | base64 --decode > "$key"; fi
+            export APPLE_API_KEY="$key"
+          fi
+          unset API_KEY_P8
+          npm run dist:mac
+          rm -f "$RUNNER_TEMP"/AuthKey_*.p8
+        timeout-minutes: 45
+      - name: Check the signature and notarization
+        if: vars.APPLE_TEAM_ID != ''
+        run: |
+          app="$(ls -d dist/mac-universal/*.app | head -1)"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          xcrun stapler validate "$app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: si-music-editor-mac
+          path: dist/*.dmg
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+      - name: Checksums
+        run: cd out && sha256sum si-music-editor-windows/*.exe si-music-editor-mac/*.dmg | sed 's#  [^ ]*/#  #' > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - id: ver
+        run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.v }}-build${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: SI Music Editor ${{ steps.ver.outputs.v }} (build ${{ github.run_number }})
+          prerelease: true
+          files: |
+            out/si-music-editor-windows/*.exe
+            out/si-music-editor-mac/*.dmg
+            out/SHA256SUMS.txt
+          body: |
+            **SI Music Editor** is a music editor for dance teachers. Open a song and it is beat-mapped with Beat This!: every count of 8 is marked on the waveform. Play along with a count-along click, and fix the counts with one click (This is the 1, Restart the count here, Double time, Half time, Steady tempo). Cutting and moving 8-counts comes next.
+
+            **Windows:** download **SI-Music-Editor-Setup-…exe** (installs it) or **…Portable-…exe** (runs without installing). ${{ vars.AZURE_SIGNING_ACCOUNT != '' && 'The app is code-signed through Microsoft.' || 'This build isn''t code-signed yet, so Windows will say "Windows protected your PC": click **More info**, then **Run anyway**.' }}
+
+            **Mac:** download the **.dmg**, open it and drag the app into Applications. ${{ vars.APPLE_TEAM_ID != '' && 'The app is signed and notarized by Apple.' || 'It isn''t signed yet: the first time, open **System Settings → Privacy & Security** and click **Open Anyway**.' }}

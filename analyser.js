@@ -1,0 +1,89 @@
+// SI Music Editor: beat mapping in an Electron utility process (or plain Node for tests: require('./analyser').analyse).
+// Input: mono samples at 22050 Hz. Output: beats, bar starts and the first count of 8.
+const path = require('path'), fs = require('fs');
+const BC = require('./app/js/beatcore.js');
+const Counts = require('./app/js/counts.js');
+
+let session = null, sessionFile = null, ortLib = null;
+/** The ONNX runtime (onnxruntime-web, vendored in app/vendor/ort). Its loader script is imported by file URL and the
+ *  WebAssembly is handed over in memory, which works the same on Windows, macOS and Linux and from inside the app. */
+function loadOrt() {
+  if (ortLib) return ortLib;
+  const { pathToFileURL } = require('url');
+  const vendor = path.join(__dirname, 'app', 'vendor', 'ort').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
+  const ort = require(path.join(vendor, 'ort.node.js'));
+  const mjs = path.join(vendor, 'ort-wasm-simd-threaded.mjs'), wasm = path.join(vendor, 'ort-wasm-simd-threaded.wasm');
+  ort.env.wasm.wasmPaths = { mjs: pathToFileURL(mjs).href, wasm: pathToFileURL(wasm).href };
+  ort.env.wasm.wasmBinary = fs.readFileSync(wasm);
+  ort.env.wasm.numThreads = Math.max(1, Math.min(8, require('os').availableParallelism?.() || require('os').cpus().length));
+  return (ortLib = ort);
+}
+async function getSession(modelDir) {
+  const file = path.join(modelDir, 'beat_this_final0.onnx');
+  if (session && sessionFile === file) return session;
+  const ort = loadOrt();
+  session = await ort.InferenceSession.create(fs.readFileSync(file), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+  session._ort = ort; sessionFile = file;
+  return session;
+}
+
+/** Full analysis. opts: { modelDir, engine: 'auto'|'classic' }. progress(fraction, stage). */
+async function analyse(x, opts = {}, progress = () => {}) {
+  const t0 = Date.now();
+  progress(0, 'Listening to the song');
+  const mel = BC.logMel(x, p => progress(0.1 * p, 'Listening to the song'));
+  let act, dact, engine = 'classic', note = '';
+  if (opts.engine !== 'classic') {
+    try {
+      const s = await getSession(opts.modelDir || path.join(__dirname, 'app', 'models'));
+      const ort = s._ort;
+      const L = await BC.runChunked(mel.data, mel.frames, async inp => {
+        const o = await s.run({ spect: new ort.Tensor('float32', inp, [1, 1500, 128]) });
+        return { beat: o.beat.data, down: o.downbeat.data };
+      }, p => progress(0.1 + 0.8 * p, 'Finding the beats'));
+      act = Float64Array.from(L.beat, BC.sigmoid); dact = Float64Array.from(L.down, BC.sigmoid); engine = 'beat-this';
+    } catch (e) { note = 'The beat model could not run (' + e.message + '), so the simpler beat finder was used. Check the counts.'; }
+  }
+  if (!act) { const c = BC.classicActivations(mel.data, mel.frames); act = c.beat; dact = c.down; }
+  progress(0.92, 'Counting');
+  // loudness per frame (to trim beats in silence at the start and end)
+  const rms = new Float64Array(mel.frames);
+  for (let t = 0; t < mel.frames; t++) { let s = 0; const a = t * BC.HOP, b = Math.min(x.length, a + BC.HOP); for (let i = a; i < b; i++) s += x[i] * x[i]; rms[t] = Math.sqrt(s / Math.max(1, b - a)); }
+  // the classic onset curve has a peak on every hi-hat, so its tempo comes from autocorrelation with a firm pull to dance tempos
+  let beatsF = BC.trackBeats(act, engine === 'classic' ? { period: BC.estimatePeriod(act, BC.FPS, 55, 215, 115, 0.45), tightness: 400 } : {});
+  const period = beatsF.length > 2 ? (beatsF[beatsF.length - 1] - beatsF[0]) / (beatsF.length - 1) : 25;
+  beatsF = BC.trimSilence(beatsF, act, rms, period);
+  // The model is accurate to about +-10 ms per beat; a local straight-line fit over +-4 beats takes most of that
+  // jitter out while still following songs that speed up or slow down. (Snapping to attacks was tried and made it
+  // worse on drum loops: it catches hi-hats. Cuts are lined up on the real attack when they are made.)
+  const beats = BC.smoothBeats(beatsF.map(f => f / BC.FPS), beatsF.map(() => 0));
+  const strength = beatsF.map(f => act[Math.max(0, Math.min(act.length - 1, Math.round(f)))]);
+  const bars = BC.findBars(beatsF, dact);
+  const isDown = Array.from(bars.isDown);
+  // which of the first two bars starts the first count of 8: the parity with more musical change at its bar starts
+  const barStarts = []; for (let i = 0; i < isDown.length; i++) if (isDown[i]) barStarts.push(i);
+  const feat = b => {
+    const f0 = Math.round(beatsF[barStarts[b]]), f1 = b + 1 < barStarts.length ? Math.round(beatsF[barStarts[b + 1]]) : mel.frames;
+    const v = new Float64Array(17); let k = 0;
+    for (let t = f0; t < f1; t++, k++) { for (let m = 0; m < 128; m++) v[m >> 3] += mel.data[t * 128 + m]; v[16] += rms[t] * 40; }
+    if (k) for (let i = 0; i < 17; i++) v[i] /= k;
+    return v;
+  };
+  const parity = BC.phraseParity(barStarts, feat);
+  const anchors = Counts.anchorsFromBars(isDown, bars.meter, parity);
+  progress(1, 'Done');
+  return { engine, note, meter: bars.meter, beats: beats.map(v => +Math.max(0, v).toFixed(4)), strength: strength.map(v => +v.toFixed(3)), isDown, anchors, seconds: (Date.now() - t0) / 1000 };
+}
+module.exports = { analyse, loadOrt };
+
+if (process.parentPort) {
+  process.parentPort.on('message', async e => {
+    const m = e.data;
+    if (m.cmd !== 'analyse') return;
+    try {
+      const samples = m.samples instanceof Float32Array ? m.samples : new Float32Array(m.samples);
+      const result = await analyse(samples, m.opts, (p, stage) => process.parentPort.postMessage({ id: m.id, progress: p, stage }));
+      process.parentPort.postMessage({ id: m.id, result });
+    } catch (err) { process.parentPort.postMessage({ id: m.id, error: err.message }); }
+  });
+}

@@ -1,0 +1,108 @@
+{
+  "name": "si-music-editor",
+  "productName": "SI Music Editor",
+  "version": "0.1.0",
+  "description": "A music editor for dance teachers: beat-mapped counts of 8, cuts and moves that keep the count, Audio Fixer and Mid Verb.",
+  "main": "main.js",
+  "author": "Streaming Idiot",
+  "license": "GPL-3.0-only",
+  "model": {
+    "github": "leeerickson/SI-Music-Editor",
+    "tag": "model-v1",
+    "files": [
+      "beat_this_final0.onnx",
+      "LICENSE-beat-this.txt"
+    ]
+  },
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "model": "node build/get-model.js",
+    "vendor": "node tools/build-vendor.js",
+    "icons": "node tools/make-icons.js",
+    "test": "node test/unit-test.js && node test/app-test.js",
+    "pack:win": "electron-builder --win --x64 --dir --publish never",
+    "dist:mac": "node build/mac-build.js"
+  },
+  "devDependencies": {
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8",
+    "esbuild": "^0.28.2",
+    "playwright": "1.63.0",
+    "onnxruntime-web": "1.20.1"
+  },
+  "build": {
+    "appId": "com.streamingidiot.musiceditor",
+    "productName": "SI Music Editor",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "analyser.js",
+      "package.json",
+      "app/**/*",
+      "!app/models/*.part"
+    ],
+    "asarUnpack": [
+      "app/vendor/ort/**",
+      "app/models/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "SI Music Editor",
+      "artifactName": "SI-Music-Editor-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "SI-Music-Editor-Portable-${version}.${ext}"
+    },
+    "artifactName": "SI-Music-Editor-${version}-win-x64.${ext}",
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.music",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "SI-Music-Editor-${version}-mac.${ext}"
+    },
+    "dmg": {
+      "artifactName": "SI-Music-Editor-${version}-mac.${ext}"
+    }
+  }
+}

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: data:; font-src 'self'; connect-src 'self' blob: data:; worker-src 'self'">
+<title>SI Music Editor</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- icons (Lucide, ISC licence) -->
+<svg xmlns="http://www.w3.org/2000/svg" class="sprite" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3" /></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1" /><rect x="6" y="4" width="4" height="16" rx="1" /></symbol>
+<symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></symbol>
+<symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" /></symbol>
+<symbol id="i-audio-lines" viewBox="0 0 24 24"><path d="M2 10v3" /><path d="M6 6v11" /><path d="M10 3v18" /><path d="M14 8v7" /><path d="M18 5v13" /><path d="M22 10v3" /></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+<symbol id="i-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></symbol>
+<symbol id="i-circle-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></symbol>
+<symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></symbol>
+<symbol id="i-arrow-right-left" viewBox="0 0 24 24"><path d="m16 3 4 4-4 4" /><path d="M20 7H4" /><path d="m8 21-4-4 4-4" /><path d="M4 17h16" /></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></symbol>
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></symbol>
+<symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/></symbol>
+<symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/></symbol>
+<symbol id="i-metronome" viewBox="0 0 24 24"><path d="M12 11.4V9.1"/><path d="m12 17 6.59-6.59"/><path d="m15.05 5.7-.218-.691a3 3 0 0 0-5.663 0L4.418 19.695A1 1 0 0 0 5.37 21h13.253a1 1 0 0 0 .951-1.31L18.45 16.2"/><circle cx="20" cy="9" r="2"/></symbol>
+<symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/><line x1="11" x2="11" y1="8" y2="14"/><line x1="8" x2="14" y1="11" y2="11"/></symbol>
+<symbol id="i-zoom-out" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/><line x1="8" x2="14" y1="11" y2="11"/></symbol>
+<symbol id="i-ruler" viewBox="0 0 24 24"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></symbol>
+<symbol id="i-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+</svg>
+
+<header class="top">
+  <div class="brand"><div class="brand-mark"><span></span><span></span><span></span></div><div class="brand-name">SI Music Editor</div></div>
+  <div class="song" id="songBox" hidden><div class="song-name" id="songName"></div><div class="song-meta mono" id="songMeta"></div></div>
+  <div class="spacer"></div>
+  <div class="chips" id="chips" hidden>
+    <span class="chip" id="chipEngine" title="How the beats were found"></span>
+    <span class="chip mono" id="chipBpm"></span>
+    <span class="chip" id="chipMeter"></span>
+  </div>
+  <button class="btn primary" id="btnOpen"><svg><use href="#i-folder-open"/></svg>Open song</button>
+</header>
+
+<main id="main">
+  <section class="empty" id="empty">
+    <div class="drop" id="drop">
+      <svg class="big"><use href="#i-music"/></svg>
+      <h1>Drop a song here</h1>
+      <p class="muted">or <button class="linkbtn" id="btnOpen2">open one from your computer</button>. MP3, WAV, FLAC, M4A and most other music files.</p>
+      <ol class="steps">
+        <li><div><b>Open a song.</b> The beats are mapped and every count of 8 is marked.</div></li>
+        <li><div><b>Check the counts.</b> Play along. If the 1 is off, click the real 1 and press <kbd>1</kbd>.</div></li>
+        <li><div><b>Cut, move or repeat 8-counts.</b> The joins are made for you, on the beat. <span class="soon">Next version</span></div></li>
+        <li><div><b>Polish and save.</b> Audio Fixer and Mid Verb, then WAV or MP3. <span class="soon">Coming</span></div></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="busy" id="busy" hidden>
+    <div class="busy-card">
+      <div class="busy-title" id="busyTitle">Mapping the beats</div>
+      <div class="bar"><div class="bar-fill" id="busyFill"></div></div>
+      <div class="muted" id="busyStage">Listening to the song</div>
+    </div>
+  </section>
+
+  <section class="editor" id="editor" hidden>
+    <div class="note" id="note" hidden></div>
+    <div class="lane panel">
+      <div class="lane-head">
+        <div class="now"><span class="now-eight" id="nowEight">Eight 1</span><span class="now-count mono" id="nowCount">1</span></div>
+        <div class="spacer"></div>
+        <div class="seg" role="group" aria-label="Zoom">
+          <button class="btn small icon" id="btnZoomOut" title="Show more counts (Ctrl -)"><svg><use href="#i-zoom-out"/></svg></button>
+          <span class="seg-label mono" id="zoomLabel">4 eights</span>
+          <button class="btn small icon" id="btnZoomIn" title="Show fewer counts (Ctrl =)"><svg><use href="#i-zoom-in"/></svg></button>
+        </div>
+      </div>
+      <canvas id="cv" class="counts-cv"></canvas>
+      <canvas id="ov" class="overview-cv" title="The whole song. Click to jump, drag the box to scroll."></canvas>
+    </div>
+
+    <div class="row">
+      <div class="panel transport">
+        <button class="btn round" id="btnHome" title="Back to the start (Home)"><svg><use href="#i-rotate-ccw"/></svg></button>
+        <button class="btn round play" id="btnPlay" title="Play / pause (Space)"><svg id="playIcon"><use href="#i-play"/></svg></button>
+        <div class="time mono"><span id="tNow">0:00.0</span><span class="muted"> / <span id="tLen">0:00.0</span></span></div>
+        <div class="spacer"></div>
+        <label class="toggle" title="A click on every beat, louder on the 1"><input type="checkbox" id="chkClick"><span><svg><use href="#i-metronome"/></svg>Count-along click</span></label>
+        <label class="mini">Click<input type="range" id="clickVol" min="0" max="1" step="0.01" value="0.6"></label>
+        <label class="mini">Music<input type="range" id="musicVol" min="0" max="1" step="0.01" value="0.9"></label>
+      </div>
+    </div>
+
+    <div class="row two">
+      <div class="panel fixes">
+        <div class="panel-head"><h3>Check the counts</h3><div class="spacer"></div>
+          <button class="btn small icon" id="btnUndo" title="Undo (Ctrl Z)"><svg><use href="#i-undo"/></svg></button>
+          <button class="btn small icon" id="btnRedo" title="Redo (Ctrl Y)"><svg><use href="#i-redo"/></svg></button>
+        </div>
+        <p class="muted" id="fixHint">Click a beat to pick it. Every count of 8 is a coloured block; the 1s are the tall lines.</p>
+        <div class="fix-grid">
+          <button class="btn fix" id="fxOne" disabled><b>This is the 1</b><span>Shift every count so the picked beat is a 1</span><kbd>1</kbd></button>
+          <button class="btn fix" id="fxRestart" disabled><b>Restart the count here</b><span>The count starts again at the picked beat; earlier counts stay</span></button>
+          <button class="btn fix" id="fxDouble"><b>Double time</b><span>Counting too slowly: add a beat between every two</span></button>
+          <button class="btn fix" id="fxHalf"><b>Half time</b><span>Counting too fast: keep every other beat</span></button>
+          <button class="btn fix" id="fxSteady"><b>Steady tempo</b><span>For studio and click-track music: an even grid</span></button>
+          <button class="btn fix" id="fxReset"><b>Back to the first mapping</b><span>Undo all count fixes</span></button>
+        </div>
+      </div>
+      <div class="panel sel">
+        <div class="panel-head"><h3>Selection</h3><div class="spacer"></div><button class="btn small" id="btnExport" title="Save the counts as text (Ctrl Shift E)"><svg><use href="#i-file-text"/></svg>Counts as text</button></div>
+        <div id="selInfo" class="sel-info muted">Drag across the counts to select them. Selections always cover whole counts.</div>
+        <div class="sel-actions">
+          <button class="btn" disabled title="Coming in the next version"><svg><use href="#i-scissors"/></svg>Cut</button>
+          <button class="btn" disabled title="Coming in the next version"><svg><use href="#i-arrow-right-left"/></svg>Move</button>
+          <span class="soon">Editing comes in the next version</span>
+        </div>
+        <div class="tempo" id="tempoInfo"></div>
+      </div>
+    </div>
+  </section>
+</main>
+<script src="js/counts.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
