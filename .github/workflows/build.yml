@@ -177,20 +177,32 @@ jobs:
       - name: Checksums
         run: |
           cd out && sha256sum si-music-editor-windows/*.exe si-music-editor-mac/*.dmg | sed 's#  [^ ]*/#  #' > SHA256SUMS.txt && cat SHA256SUMS.txt
+      # A commit whose message has [release] in it makes a full release (tag v<version>); every other push to main
+      # makes a test build (prerelease v<version>-build<run>).
       - id: ver
-        run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+          if printf '%s' "$MSG" | grep -qF '[release]'; then
+            echo "tag=v$v" >> "$GITHUB_OUTPUT"; echo "name=SI Music Editor $v" >> "$GITHUB_OUTPUT"; echo "pre=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=v$v-build${{ github.run_number }}" >> "$GITHUB_OUTPUT"; echo "name=SI Music Editor $v (build ${{ github.run_number }})" >> "$GITHUB_OUTPUT"; echo "pre=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.ver.outputs.v }}-build${{ github.run_number }}
+          tag_name: ${{ steps.ver.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: SI Music Editor ${{ steps.ver.outputs.v }} (build ${{ github.run_number }})
-          prerelease: true
+          name: ${{ steps.ver.outputs.name }}
+          prerelease: ${{ steps.ver.outputs.pre == 'true' }}
+          make_latest: ${{ steps.ver.outputs.pre == 'true' && 'false' || 'true' }}
           files: |
             out/si-music-editor-windows/*.exe
             out/si-music-editor-mac/*.dmg
             out/SHA256SUMS.txt
           body: |
-            **SI Music Editor** is a music editor for dance teachers. Open a song and it is beat-mapped with Beat This!: every count of 8 is marked on the waveform. Play along with a count-along click, and fix the counts with one click (This is the 1, Restart the count here, Double time, Half time, Steady tempo). Cutting and moving 8-counts comes next.
+            **SI Music Editor** is a music editor for dance teachers. Open a song and it is beat-mapped with Beat This!: every count of 8 is marked on the waveform. Play along with a count-along click, and fix the counts with one click (This is the 1, Restart the count here, Double time, Half time, Steady tempo). Then cut, move, repeat or fade out whole 8-counts: every join lands on the beat, just before the drum hit, so the music keeps counting without a jump. Save the edited song as a WAV file. Your original file is never changed.
 
             **Windows:** download **SI-Music-Editor-Setup-…exe** (installs it) or **…Portable-…exe** (runs without installing). ${{ vars.AZURE_SIGNING_ACCOUNT != '' && 'The app is code-signed through Microsoft.' || 'This build isn''t code-signed yet, so Windows will say "Windows protected your PC": click **More info**, then **Run anyway**.' }}
 
