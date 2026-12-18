@@ -13,7 +13,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   const shots = process.env.SME_SHOTS; if (shots) fs.mkdirSync(shots, { recursive: true });
   const tab = async (w, name) => { await w.click(`#tabs button[data-tab=${name}]`); assert(!(await w.locator(`.tab-page[data-tab=${name}]`).isHidden()), name + ' tab shows'); };
   const shot = async (w, name) => { if (shots) await w.screenshot({ path: path.join(shots, name + '.png') }); };
-  const launch = () => electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1', SME_FAKE_NET: path.join(__dirname, 'fake-net.js'), SME_ACOUSTID_CLIENT: 'test-client', SME_NO_SPLASH: '1' } });
+  const launch = () => electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1', SME_FAKE_NET: path.join(__dirname, 'fake-net.js'), SME_ACOUSTID_CLIENT: 'test-client', SME_NO_SPLASH: '1', SME_NO_AUTO_UPDATE: '1' } });
   await t('start-up splash shows, then hands over to the editor', async () => {
     const a = await electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1' } });
     await a.firstWindow();
@@ -34,12 +34,16 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   await shot(w, '01-start');
   let t0 = Date.now();
   await t('opens and maps a song', async () => {
+    // the loading notes change colour step by step
+    await w.evaluate(() => { window.steps = []; new MutationObserver(() => { const s = document.getElementById('busy').dataset.step; if (s && window.steps[window.steps.length - 1] !== s) window.steps.push(s); }).observe(document.getElementById('busy'), { attributes: true }); });
     await w.evaluate(f => window.SME.open(f), song);
+    await w.waitForFunction(() => window.steps.includes('3'), null, { timeout: 120000 }); await shot(w, '01b-loading');
     await w.waitForFunction(() => window.SME.map && !document.getElementById('editor').hidden, null, { timeout: 180000 });
     const s = await w.evaluate(() => ({ engine: window.SME.engine, n: window.SME.map.beats.length, bpm: document.getElementById('chipBpm').textContent }));
     console.log('      mapped in', ((Date.now() - t0) / 1000).toFixed(1), 's:', JSON.stringify(s));
     assert.strictEqual(s.engine, 'beat-this'); assert(s.n > 75); assert(/12[34]\.\d BPM/.test(s.bpm));
     assert.strictEqual(await w.locator('#zoomLabel').innerText(), 'Whole song', 'opens on the whole song');
+    assert.deepStrictEqual(await w.evaluate(() => window.steps), ['1', '2', '3', '4', '5'], 'every loading step in order');
     await w.click('#btnZoomAll'); assert.strictEqual(await w.locator('#zoomLabel').innerText(), '4 eights');
   });
   await shot(w, '02-mapped');
@@ -383,6 +387,17 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert.strictEqual(await w.locator('#fxPreset').inputValue(), 'youtube', 'the effect settings were kept');
     assert(await w.locator('.lyr-line').count() > 0, 'the lyrics were kept');
     await app.close();
+  });
+  await t('updates: a newer build on GitHub is offered with Download (drafts and other tags are skipped)', async () => {
+    const app2 = await launch(), w2 = await app2.firstWindow();
+    await w2.waitForFunction(() => window.SME && window.SME.checkUpdates);
+    await w2.evaluate(() => window.SME.checkUpdates(true));
+    await w2.waitForSelector('#updCard:not([hidden])');
+    const txt = await w2.locator('#updText').innerText();
+    assert(/99\.1\.0 \(build 7\), a test build/.test(txt), txt);
+    assert.strictEqual(await w2.locator('#updActs button').first().innerText(), 'Download');
+    await shot(w2, '18-update');
+    await app2.close();
   });
   await t('no page errors', () => assert.deepStrictEqual(errors, []));
   try { fs.rmSync(userData, { recursive: true, force: true }); } catch (_) {}

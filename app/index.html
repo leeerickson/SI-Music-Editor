@@ -13,7 +13,10 @@
 <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3" /></symbol>
 <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1" /><rect x="6" y="4" width="4" height="16" rx="1" /></symbol>
 <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></symbol>
-<symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" /></symbol>
+<symbol id="n-eighth" viewBox="0 0 24 34"><ellipse cx="8.5" cy="27" rx="7" ry="5" transform="rotate(-22 8.5 27)"/><rect x="13.6" y="3" width="2.4" height="24" rx="1"/><path d="M16 3c1 5 8.5 6.5 6.8 15.5-.8-4.5-3.6-6.8-6.8-7.3z"/></symbol>
+  <symbol id="n-quarter" viewBox="0 0 24 34"><ellipse cx="8.5" cy="27" rx="7" ry="5" transform="rotate(-22 8.5 27)"/><rect x="13.6" y="3" width="2.4" height="24" rx="1"/></symbol>
+  <symbol id="n-beamed" viewBox="0 0 40 34"><ellipse cx="7.5" cy="28" rx="6.5" ry="4.6" transform="rotate(-22 7.5 28)"/><ellipse cx="30.5" cy="25" rx="6.5" ry="4.6" transform="rotate(-22 30.5 25)"/><rect x="12" y="6" width="2.3" height="22" rx="1"/><rect x="35" y="3" width="2.3" height="22" rx="1"/><path d="M12 6 37.3 3v5.2L12 11.2z"/></symbol>
+  <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" /></symbol>
 <symbol id="i-audio-lines" viewBox="0 0 24 24"><path d="M2 10v3" /><path d="M6 6v11" /><path d="M10 3v18" /><path d="M14 8v7" /><path d="M18 5v13" /><path d="M22 10v3" /></symbol>
 <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
 <symbol id="i-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></symbol>
@@ -52,6 +55,12 @@
   <button class="btn primary" id="btnOpen"><svg><use href="#i-folder-open"/></svg>Open song</button>
 </header>
 
+<div class="update-card" id="updCard" hidden role="status">
+  <svg class="upd-icon"><use href="#n-eighth"/></svg>
+  <div class="upd-body"><div id="updText"></div><div class="upd-acts" id="updActs"></div></div>
+  <button class="upd-x" id="updClose" title="Not now" aria-label="Not now">×</button>
+</div>
+
 <main id="main">
   <section class="empty" id="empty">
     <div class="drop" id="drop">
@@ -62,16 +71,20 @@
         <li><div><b>Open a song.</b> The beats are mapped and every count of 8 is marked.</div></li>
         <li><div><b>Check the counts.</b> Play along. If the 1 is off, click the real 1 and press <kbd>1</kbd>.</div></li>
         <li><div><b>Cut, move or repeat 8-counts.</b> The joins are made for you, on the beat.</div></li>
-        <li><div><b>Save it</b> as a WAV file, ready for class. Audio Fixer and Mid Verb <span class="soon">Coming</span></div></li>
+        <li><div><b>Polish and save it</b> with Audio Fixer and Mid Verb, as an MP3, a .dance file for the other SI dance apps, or a project.</div></li>
       </ol>
     </div>
   </section>
 
   <section class="busy" id="busy" hidden>
     <div class="busy-card">
+      <div class="notes" id="busyNotes" aria-hidden="true">
+        <svg class="n"><use href="#n-eighth"/></svg><svg class="n wide"><use href="#n-beamed"/></svg><svg class="n"><use href="#n-quarter"/></svg><svg class="n"><use href="#n-eighth"/></svg><svg class="n wide"><use href="#n-beamed"/></svg><svg class="n"><use href="#n-quarter"/></svg><svg class="n"><use href="#n-eighth"/></svg>
+      </div>
       <div class="busy-title" id="busyTitle">Mapping the beats</div>
       <div class="bar"><div class="bar-fill" id="busyFill"></div></div>
       <div class="muted" id="busyStage">Listening to the song</div>
+      <ol class="busy-steps" id="busySteps"><li>Open</li><li>Listen</li><li>Beats</li><li>Counts</li><li>Chords and sections</li></ol>
     </div>
   </section>
 

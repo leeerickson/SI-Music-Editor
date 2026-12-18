@@ -17,6 +17,12 @@ const ODESLI = {
 async function fetchFake(url, opts = {}) {
   const u = new URL(url), body = opts.body ? new URLSearchParams(String(opts.body)) : null;
   state.calls.push(u.host + u.pathname);
+  if (u.host === 'api.github.com' && /\/releases$/.test(u.pathname)) return json([
+    { tag_name: 'model-v1', html_url: 'https://github.com/x/releases/tag/model-v1', assets: [] },
+    { tag_name: 'v0.8.1', html_url: 'https://github.com/x/releases/tag/v0.8.1', assets: [] },
+    { tag_name: 'v99.1.0-build7', prerelease: true, html_url: 'https://github.com/x/releases/tag/v99.1.0-build7',
+      assets: [{ name: 'SI-Music-Editor-Setup-99.1.0.exe', size: 1, browser_download_url: 'https://example.invalid/a.exe' }, { name: 'SI-Music-Editor-99.1.0-mac.dmg', size: 1, browser_download_url: 'https://example.invalid/a.dmg' }, { name: 'SI-Music-Editor-99.1.0.AppImage', size: 1, browser_download_url: 'https://example.invalid/a.AppImage' }] },
+    { tag_name: 'v99.2.0-build9', draft: true, html_url: '', assets: [] }]);
   if (u.host === 'api.acoustid.org') {
     if (u.pathname === '/v2/lookup') {
       if (!body.get('fingerprint') || !body.get('client')) return json({ status: 'error', error: { code: 2, message: 'missing parameter' } }, 400);

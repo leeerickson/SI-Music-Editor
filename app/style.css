@@ -225,3 +225,45 @@ main{flex:1; min-height:0; overflow:auto; position:relative}
 .theory{list-style:none; margin:8px 0 0; padding:0; width:100%; display:grid; gap:3px; font-size:12.5px; color:var(--muted)}
 .theory li b{color:var(--ink); margin-right:6px}
 .theory li.weak, .theory li.weak b{color:var(--amber)}
+
+/* loading: music notes that dance along, in the colour of the step the song is on */
+.busy-card{--step:var(--tape-1)}
+.busy[data-step="1"] .busy-card{--step:var(--tape-1)}
+.busy[data-step="2"] .busy-card{--step:var(--tape-2)}
+.busy[data-step="3"] .busy-card{--step:var(--tape-3)}
+.busy[data-step="4"] .busy-card{--step:var(--tape-4)}
+.busy[data-step="5"] .busy-card{--step:var(--tape-5)}
+.busy[data-step="6"] .busy-card{--step:var(--tape-6)}
+.notes{height:78px; display:flex; align-items:flex-end; justify-content:center; gap:10px; margin-bottom:4px}
+.notes .n{width:26px; height:38px; fill:var(--step); stroke:none; color:var(--step); filter:drop-shadow(0 0 10px color-mix(in srgb, var(--step) 55%, transparent));
+  transition:fill .6s ease, filter .6s ease; animation:note-hop 1.6s ease-in-out infinite; transform-origin:50% 90%}
+.notes .n.wide{width:40px}
+.notes .n:nth-child(2){animation-delay:.12s} .notes .n:nth-child(3){animation-delay:.24s} .notes .n:nth-child(4){animation-delay:.36s}
+.notes .n:nth-child(5){animation-delay:.48s} .notes .n:nth-child(6){animation-delay:.6s} .notes .n:nth-child(7){animation-delay:.72s}
+/* each note takes the new colour a moment after the one before it, like a wave */
+.notes .n:nth-child(2){transition-delay:.08s} .notes .n:nth-child(3){transition-delay:.16s} .notes .n:nth-child(4){transition-delay:.24s}
+.notes .n:nth-child(5){transition-delay:.32s} .notes .n:nth-child(6){transition-delay:.4s} .notes .n:nth-child(7){transition-delay:.48s}
+@keyframes note-hop{
+  0%,100%{transform:translateY(0) rotate(-6deg); opacity:.75}
+  35%{transform:translateY(-30px) rotate(8deg); opacity:1}
+  60%{transform:translateY(-8px) rotate(-2deg); opacity:.95}
+}
+.busy-card .bar-fill{background:var(--step); transition:width .3s ease, background .6s ease}
+.busy-steps{list-style:none; display:flex; justify-content:center; flex-wrap:wrap; gap:6px; margin:6px 0 0; padding:0; font-size:11.5px; color:var(--muted)}
+.busy-steps li{padding:3px 9px; border-radius:99px; border:1px solid var(--line); transition:all .4s ease}
+.busy-steps li.done{border-color:transparent; background:var(--surface-2); color:var(--ink)}
+.busy-steps li.now{border-color:var(--step); color:var(--step); box-shadow:0 0 12px color-mix(in srgb, var(--step) 40%, transparent)}
+.busy-steps li:nth-child(1).done{box-shadow:inset 3px 0 0 var(--tape-1)} .busy-steps li:nth-child(2).done{box-shadow:inset 3px 0 0 var(--tape-2)}
+.busy-steps li:nth-child(3).done{box-shadow:inset 3px 0 0 var(--tape-3)} .busy-steps li:nth-child(4).done{box-shadow:inset 3px 0 0 var(--tape-4)}
+.busy-steps li:nth-child(5).done{box-shadow:inset 3px 0 0 var(--tape-5)}
+@media (prefers-reduced-motion: reduce){ .notes .n{animation:none} }
+
+/* a new version is out */
+.update-card{position:fixed; right:18px; bottom:18px; z-index:30; display:flex; gap:12px; align-items:flex-start; max-width:380px; padding:12px 14px;
+  background:var(--surface); border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:12px; box-shadow:0 12px 32px rgba(0,0,0,.45); font-size:13px}
+.update-card .upd-icon{width:20px; height:28px; fill:var(--accent); stroke:none; flex:none; margin-top:2px}
+.upd-body{display:grid; gap:8px}
+.upd-acts{display:flex; gap:8px; flex-wrap:wrap}
+.upd-acts:empty{display:none}
+.upd-x{background:none; border:0; color:var(--muted); font-size:18px; line-height:1; cursor:pointer; padding:0 2px}
+.upd-x:hover{color:var(--ink)}

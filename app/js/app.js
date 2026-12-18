@@ -166,6 +166,7 @@
       if (!(cached && cached.version === CACHE_VERSION && cached.map)) await analyse();
       S.undo = []; S.redo = []; S.pick = -1; S.sel = null; playFrom = 0;
       S.opening = false;
+      showBusy('Getting the song ready', 1, 'Finding the chords, the key and the sections'); await painted();
       rebuild();
       // lyrics that arrived while the beats were mapped help name the sections
       if (lyricsWhileOpening && S.secAuto && S.lyrics && S.lyrics.lines && S.lyrics.lines.length) { S.sections = autoSections(); S.secList = Sections.list(S.srcMap, S.sections); }
@@ -255,9 +256,18 @@
   }
 
   // ---------- UI state ----------
-  function showBusy(title, p, stage) { $('busy').hidden = false; $('busyTitle').textContent = title; $('busyFill').style.width = (p * 100).toFixed(1) + '%'; $('busyStage').textContent = stage; }
+  function showBusy(title, p, stage) { $('busy').hidden = false; $('busyTitle').textContent = title; $('busyFill').style.width = (p * 100).toFixed(1) + '%'; $('busyStage').textContent = stage; busyStep(title, stage); }
+  /** Which step a song is on while it loads (1 open, 2 listen, 3 beats, 4 counts, 5 chords and sections): the dancing
+   *  notes and the bar take that step's colour, and the steps below light up as they pass. */
+  function busyStep(title, stage) {
+    const t = `${title} ${stage}`;
+    const n = /chord|section|ready/i.test(t) ? 5 : /count|done/i.test(stage) ? 4 : /beats/i.test(stage) ? 3 : /listen/i.test(t) ? 2 : 1;
+    $('busy').dataset.step = n;
+    [...$('busySteps').children].forEach((li, i) => { li.className = i + 1 < n ? 'done' : i + 1 === n ? 'now' : ''; });
+  }
+  const painted = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));
   function hideBusy() { $('busy').hidden = true; }
-  api.onProgress((p, stage) => { if (!$('busy').hidden) { $('busyFill').style.width = (p * 100).toFixed(1) + '%'; $('busyStage').textContent = stage; } });
+  api.onProgress((p, stage) => { if (!$('busy').hidden) { $('busyFill').style.width = (p * 100).toFixed(1) + '%'; $('busyStage').textContent = stage; busyStep($('busyTitle').textContent, stage); } });
   function alertNote(text) { const n = $('note'); n.textContent = text; n.hidden = !text; if (text && $('editor').hidden) { $('empty').hidden = true; $('editor').hidden = false; } }
 
   function showEditor() {
@@ -1216,9 +1226,53 @@
     cut: edits.cut, move: edits.move, repeat: edits.repeat, 'fade-out': edits.fade, original: edits.original, 'hear-join': hearJoin, 'another-spot': edits.another,
     'set-one': fixes.one, 'restart-here': fixes.restart, double: fixes.double, half: fixes.half, steady: fixes.steady,
     reanalyse: async () => { if (!S.song) return; stop(); await analyse(); S.undo = []; S.redo = []; rebuild(); showEditor(); },
-    'zoom-in': () => zoom(-1), 'zoom-out': () => zoom(1), 'zoom-all': zoomAll,
+    'check-updates': () => checkUpdates(true), 'zoom-in': () => zoom(-1), 'zoom-out': () => zoom(1), 'zoom-all': zoomAll,
   }[cmd] || (() => {}))());
   api.onOpenFile(open);
+
+  // ---------- updates ----------
+  // Like the other studio tools: a newer version on GitHub is offered in a card (never while music plays);
+  // Download, then Install (the installer replaces the app). Checked 15 s after start and every 6 hours.
+  const upd = { checking: false, shown: '' };
+  function updCard(text, acts = []) {
+    $('updText').innerHTML = text; const box = $('updActs'); box.innerHTML = '';
+    for (const a of acts) { const b = document.createElement('button'); b.className = 'btn' + (a.primary ? ' primary' : ''); b.textContent = a.label; b.onclick = a.fn; box.appendChild(b); }
+    $('updCard').hidden = false;
+  }
+  $('updClose').onclick = () => { $('updCard').hidden = true; };
+  async function checkUpdates(byHand) {
+    if (upd.checking) return; upd.checking = true;
+    try {
+      const r = await api.updateCheck(!byHand);
+      if (!r.ok) { if (byHand) updCard(`<b>Couldn't check for updates.</b> ${esc(r.error)}`); return; }
+      if (!r.available) { if (byHand) updCard(`<b>You have the newest version</b> (${esc(r.current)}).`); return; }
+      const key = `${r.version}-${r.build}`;
+      if (!byHand && (upd.shown === key || playing)) return;   // once per version, and not while music plays
+      upd.shown = key;
+      const acts = r.canDownload ? [{ label: 'Download', primary: true, fn: downloadUpdate }] : [];
+      acts.push({ label: 'What\'s new', fn: () => api.updatePage() });
+      updCard(`<b>A new version of SI Music Editor is out:</b> ${esc(r.version)}${r.build ? ` (build ${r.build})` : ''}${r.test ? ', a test build' : ''}. You have ${esc(r.current)}.`, acts);
+    } catch (e) { if (byHand) updCard(`<b>Couldn't check for updates.</b> ${esc(e.message || e)}`); }
+    finally { upd.checking = false; }
+  }
+  async function downloadUpdate() {
+    updCard('Downloading the new version…');
+    const r = await api.updateDownload();
+    if (!r.ok) { updCard(`<b>The download didn't finish:</b> ${esc(r.error)}`, [{ label: 'Try again', primary: true, fn: downloadUpdate }]); return; }
+    const mac = /^Mac/.test(navigator.platform);
+    updCard(`<b>The new version is downloaded.</b> ${mac ? 'Install opens it: drag the app into Applications.' : 'Install closes SI Music Editor and runs the installer.'} Your songs, counts and edits are kept.`,
+      [{ label: 'Install', primary: true, fn: installUpdate }]);
+  }
+  async function installUpdate() {
+    if (playing) stop();
+    if (S.song) await save();
+    const r = await api.updateInstall();
+    if (!r.ok) updCard(`<b>Couldn't install:</b> ${esc(r.error)}`);
+  }
+  api.onUpdateProgress(p => { if (p) $('updText').textContent = `Downloading the new version… ${Math.round(p * 100)}%`; });
+  setTimeout(() => checkUpdates(false), 15000);
+  setInterval(() => checkUpdates(false), 6 * 3600 * 1000);
+  S.checkUpdates = checkUpdates;
   // start-up: load the effect modules while the splash screen shows, then tell the main process the editor is ready
   (async () => {
     api.bootStep('effects');

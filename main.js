@@ -1,6 +1,6 @@
 // SI Music Editor: Electron main process. Window, menus, file dialogs, the analysis cache, and the beat model
 // (run in a utility process so a 20-second analysis never freezes the window).
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, utilityProcess } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, utilityProcess, net } = require('electron');
 const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const pkg = require('./package.json');
 const Links = require('./songlinks.js');
@@ -110,6 +110,8 @@ function buildMenu() {
       { type: 'separator' }, { role: 'togglefullscreen' }, { role: 'toggleDevTools' },
     ] },
     { label: 'Help', submenu: [
+      { label: 'Check for Updates…', click: () => send('menu', 'check-updates') },
+      { type: 'separator' },
       { label: 'About SI Music Editor', click: () => dialog.showMessageBox(win, { type: 'info', title: 'About', message: `${pkg.productName} ${pkg.version}`, detail: `${buildInfo()}\n\nBeat mapping: Beat This! (Foscarin, Schlüter, Widmer, ISMIR 2024), MIT licence.\nGPL-3.0.` }) },
     ] },
   ];
@@ -248,6 +250,70 @@ ipcMain.handle('lyrics:find', safe(q => Links.lyrics(q || {})));
 ipcMain.handle('links:open', (_e, url) => { if (/^https:\/\//.test(String(url))) openOut(url); });
 // The effect modules (SI-VST-Plugins WebAssembly builds) shipped in app/modules
 ipcMain.handle('fx:module', (_e, file) => { if (!/^si-[a-z0-9-]+\.wasm$/.test(String(file))) throw new Error('not a module'); return fs.readFileSync(path.join(__dirname, 'app', 'modules', file)); });
+/* ---------- updates ----------
+   Like Recital Show Player: looks at the GitHub releases for a newer version (v<version> or v<version>-build<n>),
+   downloads the installer for this computer when the teacher asks, and opens it when asked. */
+const UPD = pkg.updates || {};
+const verNum = v => String(v || '').split('.').map(n => +n || 0).reduce((a, n) => a * 1000 + n, 0);
+const buildNo = () => { try { return +JSON.parse(fs.readFileSync(path.join(__dirname, 'app', 'build-info.json'), 'utf8')).build || 0; } catch (_) { return 0; } };
+const update = { found: null, file: '', downloading: false };
+const webFetch = (url, opts) => process.env.SME_FAKE_NET ? require(process.env.SME_FAKE_NET)(url, opts) : net.fetch(url, opts);
+ipcMain.handle('update:check', async (_e, auto) => {
+  if (auto && process.env.SME_NO_AUTO_UPDATE) return { ok: true, available: false, current: pkg.version };   // tests
+  if (!UPD.github) return { ok: false, error: 'No update address is set.' };
+  const mine = { v: verNum(pkg.version), b: buildNo() }, current = pkg.version + (mine.b ? ` (build ${mine.b})` : '');
+  try {
+    const res = await webFetch(`https://api.github.com/repos/${UPD.github}/releases?per_page=20`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'SI-Music-Editor' } });
+    if (res.status === 403 || res.status === 429) return { ok: false, error: 'GitHub is limiting checks right now; the app tries again later.' };
+    if (!res.ok) return { ok: false, error: `GitHub answered ${res.status}.` };
+    const list = JSON.parse(await res.text());
+    const pick = process.platform === 'darwin' ? /\.dmg$/i : process.platform === 'win32' ? /Setup.*\.exe$/i : /\.AppImage$/i;
+    const tag = new RegExp(`^${(UPD.tagPrefix || 'v').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\d+\\.\\d+\\.\\d+)(?:-build(\\d+))?$`);
+    let best = null;
+    for (const r of Array.isArray(list) ? list : []) {
+      const m = tag.exec(r.tag_name || ''); if (!m || r.draft) continue;
+      const cand = { v: verNum(m[1]), b: m[2] ? +m[2] : 0, version: m[1], build: m[2] ? +m[2] : 0, page: r.html_url, test: !!r.prerelease, asset: (r.assets || []).find(a => pick.test(a.name)) };
+      if (!best || cand.v > best.v || (cand.v === best.v && cand.b > best.b)) best = cand;
+    }
+    if (!best) return { ok: true, available: false, current };
+    // a newer version, or a newer build of this version (only when both builds are known)
+    const newer = best.v > mine.v || (best.v === mine.v && mine.b > 0 && best.b > mine.b);
+    update.found = newer ? best : null;
+    return { ok: true, available: newer, version: best.version, build: best.build, test: best.test, page: best.page, canDownload: !!(newer && best.asset), current };
+  } catch (err) { return { ok: false, error: `Couldn't reach GitHub (${err.message || err}).` }; }
+});
+ipcMain.handle('update:download', async () => {
+  const f = update.found; if (!f || !f.asset) return { ok: false, error: 'There is nothing to download.' };
+  if (update.downloading) return { ok: false, error: 'Already downloading.' };
+  update.downloading = true;
+  const file = path.join(app.getPath('downloads'), f.asset.name.replace(/[\\/:*?"<>|]+/g, '_'));
+  try {
+    const res = await net.fetch(f.asset.browser_download_url, { headers: { 'User-Agent': 'SI-Music-Editor' } });
+    if (!res.ok || !res.body) throw new Error(`download failed (${res.status})`);
+    const total = +res.headers.get('content-length') || f.asset.size || 0, tmp = file + '.part', out = fs.createWriteStream(tmp);
+    let got = 0, last = 0;
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read(); if (done) break;
+      got += value.length; if (!out.write(Buffer.from(value))) await new Promise(r => out.once('drain', r));
+      if (Date.now() - last > 300 && win && !win.isDestroyed()) { last = Date.now(); win.webContents.send('update:progress', total ? got / total : 0); }
+    }
+    await new Promise((r, j) => { out.on('error', j); out.end(r); });
+    if (total && got !== total) throw new Error('the download was cut short');
+    await fs.promises.rename(tmp, file);
+    update.file = file;
+    return { ok: true, file };
+  } catch (err) { return { ok: false, error: err.message || String(err) }; }
+  finally { update.downloading = false; }
+});
+ipcMain.handle('update:install', async () => {
+  if (!update.file) return { ok: false, error: 'Download it first.' };
+  const err = await shell.openPath(update.file);
+  if (err) return { ok: false, error: err };
+  if (process.platform === 'win32') setTimeout(() => app.quit(), 1500);   // the installer replaces the app
+  return { ok: true };
+});
+ipcMain.handle('update:page', () => update.found && openOut(update.found.page));
 ipcMain.handle('app:info', () => ({ version: pkg.version, build: buildInfo(), platform: process.platform }));
 
 app.whenReady().then(() => {
