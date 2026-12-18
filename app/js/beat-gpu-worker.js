@@ -18,11 +18,11 @@ async function adapter() {
   if (!self.navigator.gpu) return null;
   try { return await self.navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); } catch (_) { return null; }
 }
-let modelUrl = 'sme-model://local/beat/beat_this_final0.onnx';
+let modelUrl = 'sme-model://local/beat/beat_this_final0.onnx', optLevel = 'all';
 async function getSession() {
   if (session) return session;
   const bytes = new Uint8Array(await (await fetch(modelUrl)).arrayBuffer());
-  session = await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu'], graphOptimizationLevel: 'all' });
+  session = await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu'], graphOptimizationLevel: optLevel });
   return session;
 }
 
@@ -37,6 +37,7 @@ self.onmessage = async ({ data }) => {
   }
   if (data.type !== 'run') return;
   // a check outside the app (tools/check-gpu-beats.js) gives the files' addresses
+  if (data.opt) optLevel = data.opt;
   if (data.urls) { modelUrl = data.urls.model; ort.env.wasm.wasmPaths = { mjs: data.urls.mjs, wasm: data.urls.wasm }; }
   try {
     const t0 = performance.now();

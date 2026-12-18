@@ -25,15 +25,15 @@ const server = http.createServer((req, res) => {
     args: ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=swiftshader', '--use-webgpu-adapter=swiftshader'] });
   const p = await b.newPage(); p.on('console', m => console.log('page:', m.text()));
   await p.goto(base + '/');
-  const r = await p.evaluate(async base => {
+  const r = await p.evaluate(async ([base, OPT]) => {
     const wav = await (await fetch(base + '/ref/ref.wav')).arrayBuffer();
     const buf = await new OfflineAudioContext(1, 1, 22050).decodeAudioData(wav);
     const wk = new Worker(base + '/app/js/beat-gpu-worker.js');
     const call = m => new Promise((res, rej) => { wk.onmessage = ({ data }) => { if (data.type === 'progress') return; data.type === 'error' ? rej(new Error(data.error)) : res(data); }; wk.onerror = e => rej(new Error(e.message || 'worker error')); wk.postMessage(m); });
     const chk = await call({ type: 'check' });
-    const out = await call({ type: 'run', samples: buf.getChannelData(0), urls: { model: base + '/app/models/beat_this_final0.onnx', mjs: base + '/app/vendor/transformers/ort-wasm-simd-threaded.jsep.mjs', wasm: base + '/app/vendor/transformers/ort-wasm-simd-threaded.jsep.wasm' } });
+    const out = await call({ type: 'run', opt: OPT, samples: buf.getChannelData(0), urls: { model: base + '/app/models/beat_this_final0.onnx', mjs: base + '/app/vendor/transformers/ort-wasm-simd-threaded.jsep.mjs', wasm: base + '/app/vendor/transformers/ort-wasm-simd-threaded.jsep.wasm' } });
     return { chk, rate: buf.sampleRate, frames: out.frames, ms: out.ms, beat: Array.from(out.beat), down: Array.from(out.down) };
-  }, base).catch(e => ({ error: e.message }));
+  }, [base, process.env.OPT || 'all']).catch(e => ({ error: e.message }));
   await b.close(); server.close();
   if (r.error) { console.log('FAIL:', r.error); process.exit(1); }
   const L = new Float32Array(new Uint8Array(fs.readFileSync(path.join(R, 'test', 'ref', 'ref-final0-logits.bin'))).buffer), n = r.frames;

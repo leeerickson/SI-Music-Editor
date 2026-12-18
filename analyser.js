@@ -32,7 +32,7 @@ async function getSession(modelDir) {
  *  the counting is done here. */
 async function analyse(x, opts = {}, progress = () => {}) {
   const t0 = Date.now(), gpu = opts.engine !== 'classic' && opts.gpu && opts.gpu.beat ? opts.gpu : null;
-  progress(0, 'Listening to the song');
+  if (!gpu) progress(0, 'Listening to the song');   // with the card's answer, listening is already done
   const mel = gpu ? { data: Float32Array.from(gpu.mel), frames: gpu.frames } : BC.logMel(x, p => progress(0.1 * p, 'Listening to the song'));
   let act, dact, engine = 'classic', note = '';
   let gpuCheck = null;

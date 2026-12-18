@@ -259,6 +259,10 @@
     });
   }
   async function gpuBeats(mono, onProgress) {
+    // Off unless turned on (localStorage sme-gpu-beats = on): ONNX Runtime's WebGPU code gives this model's output
+    // up to 0.7 off on some frames (seen on an Apple graphics card and on SwiftShader, with ONNX Runtime 1.20 and 1.31;
+    // tools/check-gpu-beats.js), so the agreement check would turn it down and the song would take longer
+    try { if (localStorage.getItem('sme-gpu-beats') !== 'on') return null; } catch (_) { return null; }
     if (window.SME_NO_GPU || (gpuState && !gpuState.ok)) return null;
     try { if (localStorage.getItem('sme-gpu-off')) { gpuState = { ok: false }; return null; } } catch (_) {}
     try {
