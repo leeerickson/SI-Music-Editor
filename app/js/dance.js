@@ -43,7 +43,7 @@
     return {
       app: 'choreo-workbook', format: 1, exported: new Date().toISOString(),
       project: {
-        uid: 'sme-' + Math.random().toString(36).slice(2, 10), updated: Date.now(), base: 0, title, style: '',
+        uid: o.uid || 'sme-' + Math.random().toString(36).slice(2, 10), updated: Date.now(), base: 0, title, style: '',
         bpm, offset, phrase: P, sections, notes: {}, dancers: [], formations: [], props: [], stage: null,
         peaks: o.channels ? peaks(o.channels) : null, audio: { name: o.audioName || title, duration }, video: null,
       },
@@ -54,6 +54,8 @@
         sections: (o.runs || []).map((r, k, all) => ({ name: r.name, label: r.label, t0: r3(r.a === 0 ? 0 : B[r.a]), t1: r3(k + 1 < all.length ? B[all[k + 1].a] : duration) })),
         lyrics, effects: o.effects || '', duration,
       },
+      // what kind of copy this is (DANCE-FORMAT.md): the full teacher's copy, made here
+      studio: { kind: 'teacher', from: 'si-music-editor' },
     };
   }
   return { project, peaks };

@@ -515,3 +515,5 @@ canvas.wording{cursor:text}
 .fix-list li.warn{background:rgba(245,190,40,.08); border-color:rgba(245,190,40,.35)}
 .fix-list li.warn::before{content:'!'; color:#F5BE28}
 #chipFixed{cursor:pointer}
+
+.save-card .small-note{font-size:12px; margin:8px 0 0}

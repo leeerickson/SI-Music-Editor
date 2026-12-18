@@ -159,7 +159,7 @@
       busyFacts(fixed.notes.length ? fixed.notes.map(n => n[0].toUpperCase() + n.slice(1)) : ['No errors found']);
       showBusy('Reviewing and fixing audio', 1, fixed.notes[0] ? fixed.notes[0][0].toUpperCase() + fixed.notes[0].slice(1) : 'Done'); await painted();
       S.song = { name: f.name, path: f.path, hash: f.hash, tags: f.tags || {}, fixed, src, srcCh, buffer: src, duration: src.duration };
-      S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); findInfo(''); S.fx = Effects.tidy(null); S.lyrics = null; S.lyrPlaced = []; S.speed = 1; S.secAuto = 0;
+      S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); findInfo(''); S.fx = Effects.tidy(null); S.lyrics = null; S.lyrPlaced = []; S.speed = 1; S.secAuto = 0; S.danceUid = null;
       if (proj && proj.song && proj.song.hash && proj.song.hash !== f.hash) alertNote(`${f.name} isn't quite the same recording the project was made with, so the counts and edits may not fit it.`);
       let cached = proj && proj.state ? { ...proj.state, version: CACHE_VERSION } : await api.cacheGet(f.hash);
       S.projectPath = proj ? proj.file : null;
@@ -175,6 +175,7 @@
           if (cached.fx) S.fx = Effects.tidy(cached.fx);
           if (cached.lyrics) S.lyrics = cached.lyrics;
           if (cached.speed > 0) S.speed = cached.speed;
+          if (cached.danceUid) S.danceUid = cached.danceUid;
           cached = null;
         }
       }
@@ -186,6 +187,7 @@
         if (cached.fx) S.fx = Effects.tidy(cached.fx);
         if (cached.lyrics) S.lyrics = cached.lyrics;
         if (cached.speed > 0) S.speed = cached.speed;
+        if (cached.danceUid) S.danceUid = cached.danceUid;
       }
       const lookErr = e => findInfo(`<b>Couldn't look it up:</b> ${esc(e.message || e)}`);
       // a file whose tags name the song is looked up first, quietly: its timed lyrics make learning it unnecessary
@@ -243,13 +245,49 @@
     }
     return ctx.decodeAudioData(bytes.slice(0));
   }
+  /** The Beat This! model on the graphics card (app/js/beat-gpu-worker.js), or null when there isn't one the app can
+   *  use or it fails (then the CPU does it, as before). Turned off for good in this run after a failure. */
+  let gpuWorker = null, gpuState = null;   // null: not checked yet; { ok, adapter }
+  function gpuCall(msg, onProgress, transfer) {
+    return new Promise((res, rej) => {
+      gpuWorker.onmessage = ({ data }) => {
+        if (data.type === 'progress') { if (onProgress) onProgress(data.p); return; }
+        if (data.type === 'error') rej(new Error(data.error)); else res(data);
+      };
+      gpuWorker.onerror = e => rej(new Error(e.message || 'the graphics card worker stopped'));
+      gpuWorker.postMessage(msg, transfer || []);
+    });
+  }
+  async function gpuBeats(mono, onProgress) {
+    if (window.SME_NO_GPU || (gpuState && !gpuState.ok)) return null;
+    try { if (localStorage.getItem('sme-gpu-off')) { gpuState = { ok: false }; return null; } } catch (_) {}
+    try {
+      if (!gpuWorker) gpuWorker = new Worker('js/beat-gpu-worker.js');
+      if (!gpuState) gpuState = await Promise.race([gpuCall({ type: 'check' }), new Promise(r => setTimeout(() => r({ ok: false }), 8000))]);
+      if (!gpuState.ok) return null;
+      const r = await gpuCall({ type: 'run', samples: Float32Array.from(mono) }, onProgress);
+      return { beat: r.beat, down: r.down, mel: r.mel, frames: r.frames, adapter: gpuState.adapter, ms: r.ms };
+    } catch (e) {
+      console.warn('Beat mapping on the graphics card failed; using the CPU:', e.message);
+      gpuState = { ok: false, error: e.message };
+      if (gpuWorker) { gpuWorker.terminate(); gpuWorker = null; }
+      return null;
+    }
+  }
+  S.gpuState = () => gpuState;
   async function analyse(engine) {
     showBusy('Mapping the beats', 0, 'Listening to the song');
     const sr = 22050, len = Math.ceil(S.song.duration * sr);
     const off = new OfflineAudioContext(1, len, sr), s = off.createBufferSource();
     s.buffer = S.song.src; s.connect(off.destination); s.start();
     const mono = (await off.startRendering()).getChannelData(0);
-    const r = await api.analyse(mono, { engine: engine || 'auto' });
+    // the beat model on the graphics card when there is one; the beat mapping process does it on the CPU otherwise
+    let gpu = null;
+    if (engine !== 'classic') gpu = await gpuBeats(mono, p => showBusy('Mapping the beats', 0.1 + 0.8 * p, 'Finding the beats on the graphics card'));
+    const r = await api.analyse(mono, { engine: engine || 'auto', gpu });
+    S.device = r.device || '';
+    // the card didn't agree with the CPU on this song's first 30 s: don't use it again on this computer
+    if (r.gpuCheck && !r.gpuCheck.ok) { gpuState = { ok: false }; try { localStorage.setItem('sme-gpu-off', JSON.stringify({ adapter: gpu && gpu.adapter, ...r.gpuCheck })); } catch (_) {} }
     showBusy('Mapping the beats', 1, 'Counting the eights'); await painted();   // the counts step always shows, however fast the beats came
     S.engine = r.engine; S.note = r.note;
     S.srcMap = { beats: r.beats, strength: r.strength, isDown: r.isDown, meter: r.meter, anchors: r.anchors };
@@ -258,7 +296,7 @@
   }
   let lyricsWhileOpening = false;
   // nothing is saved while a song opens (the map on screen is still the last song's)
-  const save = () => S.song && !S.opening && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, secAuto: S.secAuto, found: S.found, fx: S.fx, lyrics: S.lyrics, speed: S.speed, name: S.song.name });
+  const save = () => S.song && !S.opening && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, secAuto: S.secAuto, found: S.found, fx: S.fx, lyrics: S.lyrics, speed: S.speed, danceUid: S.danceUid, name: S.song.name });
 
   /** Make the edited song from the song and the edit: its beat map, its audio, its waveform. */
   let renderedFor = null;
@@ -427,6 +465,7 @@
     const ce = $('chipEngine');
     ce.textContent = S.engine === 'beat-this' ? 'Beat This! mapping' : 'Simple beat finder';
     ce.className = 'chip ' + (S.engine === 'beat-this' ? 'model' : 'classic');
+    ce.title = S.engine === 'beat-this' ? (S.device === 'gpu' ? `The beats were found on the graphics card${gpuState && gpuState.adapter ? ' (' + gpuState.adapter + ')' : ''}.` : S.device === 'cpu' ? 'The beats were found on the processor (no graphics card the app can use).' : 'Mapped by the Beat This! model.') : ce.title;
     $('chipBpm').textContent = Math.abs(rate() - 1) > 0.001 ? `${(t.bpm * rate()).toFixed(1)} BPM at ${Math.round(rate() * 100)}%` : `${t.bpm.toFixed(1)} BPM`;
     $('chipMeter').textContent = S.map.meter === 3 ? '3/4, counts of 6' : '4/4, counts of 8';
     $('chipKey').textContent = S.keys && S.keys.song >= 0 ? Keys.keyName(S.keys.song) : 'Key unclear';
@@ -1377,7 +1416,9 @@
     const found = S.found || {}, title = found.title || baseName(), k = keyNames(), fx = [];
     if (S.fx.fixer.on) fx.push('SI Audio Fixer'); if (S.fx.verb.on) fx.push('SI Mid Verb');
     const runs = secRuns().map(r => ({ name: S.secList[r.k] ? S.secList[r.k].name : 'Section', label: S.secList[r.k] ? S.secList[r.k].label : '', a: r.a }));
-    const data = Dance.project({ map: S.map, rate: f.r, title, artist: found.artist || '', audioName: `${title}${f.tag}.${kind}`, duration: f.ch[0].length / f.sr,
+    // one id per song, kept with the song: the Workbook and the players update the dance they have when it's saved again
+    if (!S.danceUid) { S.danceUid = 'sme-' + (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2, 14)); save(); }
+    const data = Dance.project({ uid: S.danceUid, map: S.map, rate: f.r, title, artist: found.artist || '', audioName: `${title}${f.tag}.${kind}`, duration: f.ch[0].length / f.sr,
       channels: f.ch, runs, lyrics: S.lyrPlaced || [], key: k, version: appVersion, effects: fx.join(', '), source: S.song.name });
     return { kind: 'dance', name: `${title}${f.tag}.dance`, data, audio: { ext: kind, bytes } };
   }
@@ -1392,7 +1433,7 @@
   /** The project: where the song is and everything done to it. The music file is never changed. */
   const projectData = () => ({ app: 'si-music-editor', kind: 'project', format: 1, saved: new Date().toISOString(), version: appVersion,
       song: { path: S.song.path, name: S.song.name, hash: S.song.hash, duration: S.song.src.duration },
-      state: { engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, secAuto: S.secAuto, found: S.found, fx: S.fx, lyrics: S.lyrics, speed: S.speed } });
+      state: { engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, secAuto: S.secAuto, found: S.found, fx: S.fx, lyrics: S.lyrics, speed: S.speed, danceUid: S.danceUid } });
   /** Save the .dance file and open it in the Choreography Workbook (the app the computer opens .dance files with). */
   const sendWorkbook = guard(async () => {
     showTab('save');
@@ -1507,7 +1548,8 @@
     }
     g.translate(0, SEC);
     const laneH = S.lyrSpans && S.lyrSpans.length ? 24 * d : 0;   // the lyrics lane along the bottom
-    const band = 30 * d, numY = band + 26 * d, waveTop = band + 40 * d, waveH = H - waveTop - 8 * d - laneH, mid = waveTop + waveH / 2;
+    const tcH = 18 * d;   // the timecode along the very bottom
+    const band = 30 * d, numY = band + 26 * d, waveTop = band + 40 * d, waveH = H - waveTop - 8 * d - laneH - tcH, mid = waveTop + waveH / 2;
     const B = S.map.beats, lay = S.lay;
     const first = Math.max(0, Counts.nearestBeat(S.map, t0) - 2), last = Math.min(B.length - 1, Counts.nearestBeat(S.map, t0 + sp) + 2);
     // phrase blocks (top band) and tinted columns
@@ -1571,7 +1613,7 @@
     // lyrics lane: every sung line as a bar from where it starts to where it ends, moving with the edits; a line
     // an edit cuts in the middle shows a red end (or a red start for the part after the cut)
     if (laneH) {
-      const ly = H - laneH, lh = laneH - 6 * d, yy = ly + 3 * d;
+      const ly = H - tcH - laneH, lh = laneH - 6 * d, yy = ly + 3 * d;
       g.fillStyle = 'rgba(10,12,19,.92)'; g.fillRect(0, ly, W, laneH);
       g.fillStyle = 'rgba(245,215,110,.25)'; g.fillRect(0, ly, W, d);
       g.font = `600 ${11.5 * d}px Inter, sans-serif`; g.textAlign = 'left'; g.textBaseline = 'middle';
@@ -1590,6 +1632,23 @@
           if (g.measureText(txt).width > room) { while (txt.length > 2 && g.measureText(txt + '…').width > room) txt = txt.slice(0, -1); txt = txt.replace(/\s+$/, '') + '…'; }
           g.fillStyle = p.cutStart || p.cutEnd ? '#FFD0C8' : '#F3F4FA'; g.fillText(txt, xa + 6 * d, yy + lh / 2);
         }
+      }
+      g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    }
+    // timecode: the edited song's time (as on the play bar) at a round step for the zoom, with small ticks between
+    {
+      const ty = H - tcH, secPx = sp / W, STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
+      const step = STEPS.find(v => v / secPx >= 74 * d) || 600, minor = step / (step === 15 || step === 0.25 ? 3 : step === 0.1 ? 2 : 5);
+      const dec = step < 1 ? (step < 0.25 ? 1 : 2) : 0;
+      g.fillStyle = 'rgba(8,10,16,.94)'; g.fillRect(0, ty, W, tcH);
+      g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(0, ty, W, d);
+      g.fillStyle = 'rgba(151,160,184,.55)';
+      for (let v = Math.max(0, Math.floor(t0 / minor) * minor); v <= t0 + sp; v += minor) { const xv = x(v); if (xv >= 0) g.fillRect(Math.round(xv), ty + d, d, 3 * d); }
+      g.font = `600 ${10 * d}px "JetBrains Mono", monospace`; g.textBaseline = 'middle'; g.textAlign = 'left';
+      for (let k = Math.max(0, Math.floor(t0 / step)); k * step <= t0 + sp; k++) {
+        const v = +(k * step).toFixed(3), xv = Math.round(x(v)); if (xv < -60 * d) continue;
+        g.fillStyle = 'rgba(233,236,245,.8)'; g.fillRect(xv, ty + d, d, tcH - 2 * d);
+        g.fillStyle = 'rgba(214,219,232,.88)'; g.fillText(fmt(v, dec), xv + 4 * d, ty + tcH / 2 + d);
       }
       g.textAlign = 'center'; g.textBaseline = 'alphabetic';
     }
@@ -1643,44 +1702,67 @@
     }
     sparkles(g, d, xp, W, waveTop, waveH, tp);
     S.loupe = null;
-    if (!playing && xp >= 0 && xp <= W) loupe(g, d, xp, W, waveTop, tp);   // only while paused or stopped
+    if (!playing && xp >= 0 && xp <= W) loupe(g, d, xp, W, waveTop, tp, waveH);   // only while paused or stopped
     g.setTransform(1, 0, 0, 1, 0, 0);
   }
   /** The loupe over the playhead while paused: about half a second of the music around it, close up, with the beats, for
       exact edits. Its middle line is the playhead; at the ends of the view the box stays inside and the line moves off the middle. */
-  function loupe(g, d, xp, W, top, t) {
+  /** The magnifying glass on the playhead while paused: a square glass with a bevelled frame over the middle of the
+   *  waveform, showing what is under it twice as close as the timeline, across and up and down. */
+  const LOUPE_ZOOM = 2;
+  function loupe(g, d, xp, W, top, t, waveH) {
     const ch = S.song.rendered; if (!ch) return;
-    const lw = 190 * d, lh = 80 * d, half = 0.3, sr = S.song.buffer.sampleRate;
-    const lx = Math.max(0, Math.min(W - lw, xp - lw / 2)), ly = top + 6 * d;
-    S.loupe = { x: lx / d, w: lw / d, playX: xp / d };
+    const side = Math.round(Math.max(90 * d, Math.min(150 * d, waveH * 0.92))), bev = 7 * d, sr = S.song.buffer.sampleRate;
+    const lx = Math.max(0, Math.min(W - side, xp - side / 2)), ly = top + (waveH - side) / 2, mid = top + waveH / 2;
+    const ix = lx + bev, iy = ly + bev, iw = side - 2 * bev, ih = side - 2 * bev;   // the glass inside the frame
+    const secPx = span() / W / LOUPE_ZOOM;                                           // seconds per pixel in the glass
+    const tA = t - (xp - ix) * secPx, tB = tA + iw * secPx;
+    S.loupe = { x: lx / d, w: side / d, playX: xp / d, zoom: LOUPE_ZOOM, secs: tB - tA };
     g.save();
-    g.fillStyle = 'rgba(10,13,20,.9)'; g.strokeStyle = scrub ? '#F5D76E' : 'rgba(169,164,255,.7)'; g.lineWidth = 1.2 * d;
-    g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 12 * d;
-    g.beginPath(); g.roundRect(lx, ly, lw, lh, 8 * d); g.fill(); g.shadowBlur = 0; g.stroke();
-    g.beginPath(); g.roundRect(lx, ly, lw, lh, 8 * d); g.clip();
-    const n = ch[0].length, mid = ly + lh / 2 + 5 * d, amp = lh / 2 - 9 * d, cols = Math.round(lw / d / 1.5);
-    const tA = t - (xp - lx) / lw * 2 * half, per = 2 * half * sr / cols, cw = lw / cols;
-    // beats in view
+    // the frame: a raised bevel, light from the top left
+    g.shadowColor = 'rgba(0,0,0,.65)'; g.shadowBlur = 16 * d; g.shadowOffsetY = 4 * d;
+    const fr = g.createLinearGradient(lx, ly, lx + side, ly + side);
+    fr.addColorStop(0, scrub ? '#FFF2B8' : '#E6E9F5'); fr.addColorStop(0.45, scrub ? '#C9A43A' : '#8A90AC'); fr.addColorStop(1, '#2A2F42');
+    g.fillStyle = fr; g.beginPath(); g.roundRect(lx, ly, side, side, 6 * d); g.fill();
+    g.shadowColor = 'transparent'; g.shadowBlur = 0; g.shadowOffsetY = 0;
+    // the bevel's inner edge, dark from the top left so the glass sits in it
+    const inner = g.createLinearGradient(ix, iy, ix + iw, iy + ih);
+    inner.addColorStop(0, '#11141d'); inner.addColorStop(1, '#585f7a');
+    g.fillStyle = inner; g.beginPath(); g.roundRect(ix - 1.5 * d, iy - 1.5 * d, iw + 3 * d, ih + 3 * d, 4 * d); g.fill();
+    // the glass
+    g.beginPath(); g.roundRect(ix, iy, iw, ih, 3 * d); g.clip();
+    g.fillStyle = 'rgba(9,12,19,.96)'; g.fillRect(ix, iy, iw, ih);
+    g.strokeStyle = 'rgba(255,255,255,.06)'; g.lineWidth = d; g.beginPath(); g.moveTo(ix, mid); g.lineTo(ix + iw, mid); g.stroke();
+    // beats in the glass, with their counts
     const B = S.map.beats; let bi = Math.max(0, Counts.nearestBeat(S.map, tA) - 1);
-    for (; bi < B.length && B[bi] < tA + 2 * half; bi++) { if (B[bi] < tA) continue; const bx = lx + (B[bi] - tA) / (2 * half) * lw, one = S.lay.count[bi] === 1;
-      g.fillStyle = one ? TAPES[(((S.lay.phrase[bi] % 6) + 6) % 6)] : 'rgba(255,255,255,.22)'; g.fillRect(bx - (one ? d : d / 2), ly + 13 * d, one ? 2 * d : d, lh - 13 * d);
-      g.font = `700 ${9 * d}px Inter, sans-serif`; g.textAlign = 'left'; g.fillText(String(S.lay.count[bi]), bx + 2.5 * d, ly + 21 * d); }
-    const LO = new Float32Array(cols), HI = new Float32Array(cols); let pk = 1e-4;
+    g.font = `700 ${9 * d}px Inter, sans-serif`; g.textAlign = 'left';
+    for (; bi < B.length && B[bi] < tB; bi++) { if (B[bi] < tA) continue; const bx = ix + (B[bi] - tA) / secPx, one = S.lay.count[bi] === 1;
+      g.fillStyle = one ? TAPES[(((S.lay.phrase[bi] % 6) + 6) % 6)] : 'rgba(255,255,255,.2)'; g.fillRect(bx - (one ? d : d / 2), iy, one ? 2 * d : d, ih);
+      g.fillText(String(S.lay.count[bi]), bx + 3 * d, iy + ih - 6 * d); }
+    // the waveform, twice the timeline's size both ways (the timeline draws a sample of 1 at half the lane's height)
+    const n = ch[0].length, cw = 1.5 * d, cols = Math.ceil(iw / cw), amp = waveH / 2 * LOUPE_ZOOM;
+    const gPlayed = g.createLinearGradient(0, iy, 0, iy + ih); gPlayed.addColorStop(0, '#E8508A'); gPlayed.addColorStop(0.5, '#A9A4FF'); gPlayed.addColorStop(1, '#19A7BC');
     for (let c = 0; c < cols; c++) {
-      const a = Math.floor(tA * sr + c * per), b = Math.floor(tA * sr + (c + 1) * per); let lo = 0, hi = 0;
-      for (let i = Math.max(0, a); i < Math.min(n, b); i++) { let v = 0; for (const q of ch) v += q[i]; v /= ch.length; if (v < lo) lo = v; if (v > hi) hi = v; }
-      LO[c] = lo; HI[c] = hi; pk = Math.max(pk, hi, -lo);
+      const ta = tA + c * cw * secPx, a = Math.floor(ta * sr), b = Math.max(a + 1, Math.floor((ta + cw * secPx) * sr)); let lo = 0, hi = 0;
+      for (let k = Math.max(0, a); k < Math.min(n, b); k++) { let v = 0; for (const q of ch) v += q[k]; v /= ch.length; if (v < lo) lo = v; if (v > hi) hi = v; }
+      g.fillStyle = ta < t ? gPlayed : '#6b7697';
+      g.fillRect(ix + c * cw, mid - hi * amp, Math.max(d, cw - 0.4 * d), Math.max(d, (hi - lo) * amp));
     }
-    const zoomY = Math.min(8, 0.95 / pk);   // the loupe fills its height, so quiet detail shows too
-    for (let c = 0; c < cols; c++) {
-      const lo = LO[c] * zoomY, hi = HI[c] * zoomY;
-      g.fillStyle = tA + (c + 0.5) * per / sr < t ? '#A9A4FF' : '#5d6785';
-      g.fillRect(lx + c * cw, mid - hi * amp, Math.max(d, cw - 0.4 * d), Math.max(d, (hi - lo) * amp));
-    }
-    g.fillStyle = '#fff'; g.fillRect(xp - d, ly, 2 * d, lh);
-    g.fillStyle = 'rgba(233,236,245,.85)'; g.font = `600 ${9.5 * d}px "JetBrains Mono", monospace`; g.textAlign = 'left';
-    g.fillText(fmt(t, 2), lx + 7 * d, ly + 11 * d);
-    g.textAlign = 'right'; g.fillStyle = 'rgba(151,160,184,.9)'; g.fillText(`${Math.max(2, Math.round(span() / (2 * half)))}× closer`, lx + lw - 7 * d, ly + 11 * d);
+    // the playhead through the glass
+    g.fillStyle = '#fff'; g.shadowColor = 'rgba(169,164,255,.9)'; g.shadowBlur = 8 * d; g.fillRect(xp - d, iy, 2 * d, ih); g.shadowBlur = 0;
+    // labels on a soft band
+    g.fillStyle = 'rgba(9,12,19,.7)'; g.fillRect(ix, iy, iw, 15 * d);
+    g.font = `600 ${9.5 * d}px "JetBrains Mono", monospace`; g.textBaseline = 'alphabetic';
+    g.textAlign = 'left'; g.fillStyle = 'rgba(233,236,245,.9)'; g.fillText(fmt(t, 2), ix + 5 * d, iy + 11 * d);
+    g.textAlign = 'right'; g.fillStyle = 'rgba(151,160,184,.95)'; g.fillText(`${LOUPE_ZOOM}×`, ix + iw - 5 * d, iy + 11 * d);
+    // the glass shine: a soft sheen across the top left
+    const sh = g.createLinearGradient(ix, iy, ix + iw * 0.7, iy + ih * 0.7);
+    sh.addColorStop(0, 'rgba(255,255,255,.16)'); sh.addColorStop(0.35, 'rgba(255,255,255,.04)'); sh.addColorStop(0.36, 'rgba(255,255,255,0)');
+    g.fillStyle = sh; g.fillRect(ix, iy, iw, ih);
+    g.restore();
+    // a thin highlight on the frame's top and left edges
+    g.save(); g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = d; g.beginPath();
+    g.moveTo(lx + 3 * d, ly + side - 6 * d); g.lineTo(lx + 0.5 * d, ly + 6 * d); g.quadraticCurveTo(lx + 0.5 * d, ly + 0.5 * d, lx + 6 * d, ly + 0.5 * d); g.lineTo(lx + side - 6 * d, ly + 0.5 * d); g.stroke();
     g.restore();
   }
   /** Sparkles from the playhead while the song plays, in the colour of the eight it's in; a burst on every 1. */

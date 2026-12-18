@@ -20,14 +20,15 @@ function get(url, dest, tries = 4) {
     go(url, tries);
   });
 }
-// transformers.js and the ONNX Runtime WebAssembly build it was made for (the package leaves the .wasm out)
-const TRANSFORMERS = { version: '4.3.2+ort-1.31.0-dev.20260914-8d85527a0', packages: [
+// transformers.js and the ONNX Runtime WebAssembly build it was made for (the package leaves the .wasm out), plus that
+// ONNX Runtime's own ort.min.js, which runs the beat model on the graphics card (WebGPU) with the same .wasm
+const TRANSFORMERS = { version: '4.3.2+ort-1.31.0-dev.20260914-8d85527a0+ort.min', packages: [
   { url: 'https://registry.npmjs.org/@huggingface/transformers/-/transformers-4.3.2.tgz',
     integrity: 'sha512-V3+dqf3iWlRYJ9I9GreM3zGQd0lAXnnoPeddmkOQYWAEE4l/+Fi6p7tx/qVUJlKQgLXGim2W76rTOzz+eC0i7g==',
     files: { 'package/dist/transformers.min.js': 'transformers.min.js', 'package/dist/ort-wasm-simd-threaded.jsep.mjs': 'ort-wasm-simd-threaded.jsep.mjs', 'package/LICENSE': 'LICENSE-transformers.txt' } },
   { url: 'https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.31.0-dev.20260914-8d85527a0.tgz',
     integrity: 'sha512-Iy7rtadoBgxS/LLvDr3QW38DB1PNXRnr0GJMcL0TAt7c9qjgVQl83UlGCVyeAnK2InpmW8Uc3PL8XIuqtDeF6g==',
-    files: { 'package/dist/ort-wasm-simd-threaded.jsep.wasm': 'ort-wasm-simd-threaded.jsep.wasm' } }] };
+    files: { 'package/dist/ort-wasm-simd-threaded.jsep.wasm': 'ort-wasm-simd-threaded.jsep.wasm', 'package/dist/ort.min.js': 'ort.min.js' } }] };
 async function getTransformers() {
   const dir = path.join(__dirname, '..', 'app', 'vendor', 'transformers'), stamp = path.join(dir, '.version');
   const all = TRANSFORMERS.packages.flatMap(p => Object.values(p.files));

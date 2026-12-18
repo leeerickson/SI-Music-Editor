@@ -491,6 +491,10 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert.strictEqual(pj.project.peaks.length, 1600);
     assert.strictEqual(pj.si.beats.length, info.n); assert(Math.abs(pj.si.beats[1] - pj.si.beats[0] - 60 / pj.project.bpm) < 0.02, 'beats in the saved song\'s time');
     assert.strictEqual(dance['media/audio.wav'].toString('latin1', 0, 4), 'RIFF');
+    assert.deepStrictEqual(pj.studio, { kind: 'teacher', from: 'si-music-editor' });
+    const again = JSON.parse(Zip.unzip(await saveAs('song2.dance', () => window.SME.saveDance()))['project.json'].toString('utf8'));
+    assert(/^sme-/.test(pj.project.uid) && again.project.uid === pj.project.uid, 'saving the song again keeps its dance id');
+    assert(again.project.updated >= pj.project.updated);
     assert(/Saved .*\.dance/.test(await w.locator('#saveInfo').innerText()));
     await shot(w, '17-save');
     const projFile = path.join(userData, 'song.simusic');

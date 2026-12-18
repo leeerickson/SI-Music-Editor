@@ -365,7 +365,9 @@ ipcMain.handle('tx:remove', safe(async () => { if (tx.busy) return { error: 'Sti
 function serveModelFiles() {
   const { Readable } = require('stream');
   protocol.handle('sme-model', async (req) => {
-    const file = Tx.serve(txDir(), txVendor, req.url);
+    // the beat model, for mapping the beats on the graphics card (app/js/beat-gpu-worker.js)
+    const beat = /^sme-model:\/\/local\/beat\/([\w.-]+\.onnx)$/.exec(req.url);
+    const file = beat ? path.join(modelDir(), beat[1]) : Tx.serve(txDir(), txVendor, req.url);
     const cors = { 'Access-Control-Allow-Origin': '*' };
     if (!file) return new Response('not here', { status: 404, headers: cors });
     let st; try { st = await fs.promises.stat(file); } catch (_) { return new Response('not here', { status: 404, headers: cors }); }

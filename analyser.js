@@ -27,13 +27,30 @@ async function getSession(modelDir) {
   return session;
 }
 
-/** Full analysis. opts: { modelDir, engine: 'auto'|'classic' }. progress(fraction, stage). */
+/** Full analysis. opts: { modelDir, engine: 'auto'|'classic', gpu }. progress(fraction, stage).
+ *  gpu: the model's output already worked out on the graphics card ({ beat, down, mel, frames, adapter }), so only
+ *  the counting is done here. */
 async function analyse(x, opts = {}, progress = () => {}) {
-  const t0 = Date.now();
+  const t0 = Date.now(), gpu = opts.engine !== 'classic' && opts.gpu && opts.gpu.beat ? opts.gpu : null;
   progress(0, 'Listening to the song');
-  const mel = BC.logMel(x, p => progress(0.1 * p, 'Listening to the song'));
+  const mel = gpu ? { data: Float32Array.from(gpu.mel), frames: gpu.frames } : BC.logMel(x, p => progress(0.1 * p, 'Listening to the song'));
   let act, dact, engine = 'classic', note = '';
-  if (opts.engine !== 'classic') {
+  let gpuCheck = null;
+  if (gpu) {
+    // a graphics card's arithmetic isn't always the CPU's: the first 30 s are worked out here as well, and the card's
+    // answer is used only when it agrees (else the whole song is done here, and the app stops using the card)
+    try {
+      progress(0.12, 'Checking the graphics card');
+      const s = await getSession(opts.modelDir || path.join(__dirname, 'app', 'models')), ort = s._ort;
+      const f = Math.min(mel.frames, 1500 - 12), part = mel.data.subarray(0, f * 128);
+      const L = await BC.runChunked(part, f, async inp => { const o = await s.run({ spect: new ort.Tensor('float32', inp, [1, 1500, 128]) }); return { beat: o.beat.data, down: o.downbeat.data }; });
+      let off = 0, worst = 0;
+      for (let i = 0; i < f; i++) { const d = Math.max(Math.abs(BC.sigmoid(L.beat[i]) - BC.sigmoid(gpu.beat[i])), Math.abs(BC.sigmoid(L.down[i]) - BC.sigmoid(gpu.down[i]))); worst = Math.max(worst, d); if (d > 0.2) off++; }
+      gpuCheck = { frames: f, off, worst: +worst.toFixed(3), ok: off <= Math.max(2, f * 0.01) };
+    } catch (e) { gpuCheck = { ok: true, error: e.message }; }   // the CPU model can't run: the card's answer is all there is
+    if (gpuCheck.ok) { act = Float64Array.from(gpu.beat, BC.sigmoid); dact = Float64Array.from(gpu.down, BC.sigmoid); engine = 'beat-this'; }
+  }
+  if (!act && opts.engine !== 'classic') {
     try {
       const s = await getSession(opts.modelDir || path.join(__dirname, 'app', 'models'));
       const ort = s._ort;
@@ -77,7 +94,7 @@ async function analyse(x, opts = {}, progress = () => {}) {
   const parity = BC.phraseParity(barStarts, feat);
   const anchors = Counts.anchorsFromBars(isDown, bars.meter, parity);
   progress(1, 'Done');
-  return { engine, note, meter: bars.meter, beats: beats.map(v => +Math.max(0, v).toFixed(4)), strength: strength.map(v => +v.toFixed(3)), isDown, anchors, seconds: (Date.now() - t0) / 1000 };
+  return { engine, device: gpu && gpuCheck && gpuCheck.ok ? 'gpu' : engine === 'beat-this' ? 'cpu' : '', gpuCheck, note, meter: bars.meter, beats: beats.map(v => +Math.max(0, v).toFixed(4)), strength: strength.map(v => +v.toFixed(3)), isDown, anchors, seconds: (Date.now() - t0) / 1000 };
 }
 module.exports = { analyse, loadOrt };
 

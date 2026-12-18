@@ -45,6 +45,16 @@ const refDir = path.join(R, 'test', 'ref');
     const a2 = new Float64Array(80 * fps), b2 = []; for (let k = 0; k * 60 / 128 < 79; k++) { const b = 0.3 + k * 60 / 128; b2.push(b); if (b > 25 && b < 45 && k % 2) continue; for (let f = Math.max(0, Math.floor(b * fps) - 3); f < Math.min(a2.length, b * fps + 4); f++) a2[f] = Math.exp(-0.5 * (f - b * fps) ** 2); }
     assert(Math.abs(BC.trackBeats(a2).length - b2.length) <= 2, 'the breakdown is counted at the same speed');
   });
+  await t('graphics card results: used when they agree with the CPU on the first 30 s, else the CPU does the song', async () => {
+    const Lr = new Float32Array(new Uint8Array(fs.readFileSync(path.join(refDir, 'ref-final0-logits.bin'))).buffer), n = mel.frames;
+    const good = { beat: Lr.slice(0, n), down: Lr.slice(n, 2 * n), mel: mel.data, frames: n };
+    const a = await analyse(x, { engine: 'auto', gpu: good });
+    assert.strictEqual(a.device, 'gpu', JSON.stringify(a.gpuCheck)); assert.strictEqual(a.engine, 'beat-this');
+    const bad = { ...good, beat: good.beat.map((v, i) => i % 50 < 10 ? -v : v) };   // a card that gets a fifth of it wrong
+    const b = await analyse(x, { engine: 'auto', gpu: bad });
+    assert.strictEqual(b.gpuCheck.ok, false); assert.strictEqual(b.device, 'cpu'); assert.strictEqual(b.engine, 'beat-this');
+    assert(Math.abs(b.beats.length - a.beats.length) <= 1, `${b.beats.length} vs ${a.beats.length} beats`);
+  });
   const truth = k => 0.5 + k * 60 / 124; // the reference song: 124 BPM, first downbeat at 0.5 s, drums from bar 3
   for (const engine of ['auto', 'classic']) {
     const res = await analyse(x, { engine });
