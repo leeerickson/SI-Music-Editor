@@ -188,7 +188,7 @@ jobs:
           path: dist/*.dmg
   release:
     if: github.ref == 'refs/heads/main'
-    needs: [windows, mac]
+    needs: [fingerprint, windows, mac]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
