@@ -3,6 +3,8 @@
  *
  *  parse(lrc)                         [{ t, text }] from "[mm:ss.xx] words" lines (sorted; [offset:] applied)
  *  place(lines, srcMap, edit, shift)  where every line lands in the edited song: [{ t, text, line, beat, count, eight }]
+ *  spans(lines, srcMap, edit, shift, duration)  every line as a span in the edited song, for the timeline:
+ *                                     [{ t, end, text, line, cutEnd, cutStart }] (a line cut by an edit shows where)
  *  asText(placed)                     "8 #3, count 5   words" lines, for the counts sheet
  */
 (function (root, factory) {
@@ -44,10 +46,29 @@
     return out.sort((a, b) => a.t - b.t);
   }
 
+  /** Where a line ends in the song: its own end (transcribed lines have one), else the next line (at most 8 s). */
+  const lineEnd = (lines, i, shift) => { const l = lines[i], nx = i + 1 < lines.length ? lines[i + 1].t : l.t + 6; return Math.min(l.end != null ? l.end : nx, nx, l.t + 8) + shift; };
+  function spans(lines, srcMap, edit, shift = 0, duration) {
+    const o = Edit.offsets(edit), out = [], END = 0.35;
+    lines.forEach((l, line) => {
+      if (!l.text) return;
+      const a = l.t + shift, b = Math.max(a + 0.3, lineEnd(lines, line, shift));
+      edit.segs.forEach((s, k) => {
+        const ca = Math.max(a, s.t0), cb = Math.min(b, s.t1);
+        if (cb - ca < 0.05) return;
+        // a piece of a line: the start may have been cut away (a tail), or the end
+        const cutStart = a < s.t0 - END && cb - ca > 0.05, cutEnd = b > s.t1 + END;
+        if (a < s.t0 - 1e-6 && !cutStart) return;
+        out.push({ t: o[k] + ca - s.t0, end: o[k] + cb - s.t0, text: l.text, line, cutStart, cutEnd });
+      });
+    });
+    return out.sort((p, q) => p.t - q.t);
+  }
+
   const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
   function asText(placed) {
     return placed.filter(p => p.text).map(p => `${fmt(p.t).padStart(7)}  ${p.eight ? `8 #${p.eight}, count ${p.count}` : 'before the count'}`.padEnd(30) + p.text).join('\n');
   }
 
-  return { parse, place, asText, fmt };
+  return { parse, place, spans, asText, fmt };
 }));

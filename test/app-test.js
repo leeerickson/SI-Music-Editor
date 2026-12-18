@@ -258,6 +258,15 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.locator('.lyr-line').first().click(); await w.waitForTimeout(400);
     assert(await w.locator('.lyr-line.now').count() === 1, 'the playing line is lit'); await w.evaluate(() => window.SME.stop());
     await w.evaluate(() => { const S = window.SME; S.view.zoom = 3; S.view.start = 0; S.refresh(); document.querySelector('main').scrollTo(0, 0); });
+    // the lyrics lane: every line as a bar along the bottom of the counts, in the edited song's time
+    const sp = await w.evaluate(() => window.SME.lyrSpans.map(p => [p.t, p.end, p.text]));
+    assert(sp.length >= 4 && sp.every(p => p[1] > p[0]), JSON.stringify(sp));
+    // a selection names the words in it, and says when it starts in the middle of a line
+    const words = await w.evaluate(() => { const m = window.SME.map, B = m.beats, sp = window.SME.lyrSpans[0];
+      let a = 0; while (a + 1 < B.length && B[a + 1] <= sp.t + (sp.end - sp.t) / 2) a++;
+      window.SME.sel = { a, b: Math.min(B.length - 1, a + 7) }; window.SME.refresh(); return document.getElementById('selInfo').innerText; });
+    assert(/Words: “/.test(words) && /starts in the middle of/.test(words), words);
+    await w.evaluate(() => { window.SME.sel = null; window.SME.refresh(); });
     await shot(w, '15-lyrics-on-counts');
     await w.evaluate(() => document.querySelector('#lyrPanel').scrollIntoView()); await shot(w, '16-lyrics-panel');
   });

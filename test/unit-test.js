@@ -211,7 +211,10 @@ const refDir = path.join(R, 'test', 'ref');
     const Syn = require('./synth-song.js');
     for (const [form, bpm, need, needWords] of [[Syn.POP, 120, 34, 36], [Syn.POP, 96, 30, 36], [Syn.ROCK, 100, 26, 32]]) {
       const s = Syn.make(form, { bpm }), cr = Keys.chroma(s.ch, s.sr, s.map.beats), en = Sections.energy(s.ch, s.sr, s.map.beats);
-      for (const lyrics of [null, s.lyrics]) {
+      // lyrics written down from the singing mishear words: every other line of each repeat gets one word wrong
+      const seen = new Map(), misheard = s.lyrics.map(l => { const n = (seen.get(l.text) || 0) + 1; seen.set(l.text, n); const w = l.text.split(' ');
+        if (n > 1 && w.length >= 4 && n % 2 === 0) w[w.length - 2] = 'mmm'; return { ...l, text: w.join(' ') }; });
+      for (const lyrics of [null, s.lyrics, misheard]) {
         const L = Sections.list(s.map, Sections.detect(s.map, cr, en, { lyrics })), got = [];
         for (const x of L) for (let e = x.a / 8; e < x.b / 8; e++) got[e] = x.label;
         const ok = s.labelOfEight.filter((l, i) => l === got[i]).length, at = L.map(x => `${x.name}@${x.a / 8}`).join(' ');
@@ -342,6 +345,9 @@ const refDir = path.join(R, 'test', 'ref');
     assert.deepStrictEqual(p.map(q => [q.eight, q.count]), [[1, 2], [2, 1], [2, 8], [3, 8]]);
     // cut the 2nd eight (4..8 s): "Second" goes, later lines move 4 s earlier
     const cut = { segs: [{ t0: 0, t1: 4 }, { t0: 8, t1: 32 }], fadeOut: 0 };
+    // as spans along the timeline: a cut through a line shows as a cut end and, after the join, a cut start
+    const sp = Lyrics.spans([{ t: 1, text: 'one' }, { t: 5, text: 'two' }, { t: 9, text: 'three', end: 11 }], { beats: [] }, { segs: [{ t0: 0, t1: 6 }, { t0: 10, t1: 20 }], fadeOut: 0 }, 0, 20);
+    assert.deepStrictEqual(sp.map(q => [q.text, q.t, q.end, q.cutStart, q.cutEnd]), [['one', 1, 5, false, false], ['two', 5, 6, false, true], ['three', 6, 7, true, false]]);
     p = Lyrics.place(L, map, cut, 0, 32);
     assert.deepStrictEqual(p.map(q => q.text), ['Chorus line', 'Word timed']); assert(Math.abs(p[1].t - 7.75) < 1e-9);
     // repeat the first eight: its line shows twice

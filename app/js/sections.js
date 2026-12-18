@@ -113,8 +113,19 @@
     const norm = s => String(s).toLowerCase().replace(/[^a-z0-9\u00c0-\u024f\u0400-\u04ff ]+/g, '').replace(/\s+/g, ' ').trim();
     const B = map.beats, startT = j => (j === 0 ? -Infinity : B[F[j].s]), endT = j => (j + 1 < F.length ? B[F[j + 1].s] : Infinity);
     const per = F.map(() => []), times = new Map();
+    // the same line sung again counts as the same line even when it was written down a little differently (lyrics
+    // written from the singing mishear a word here and there): lines sharing most of their words are one line
+    const seen = [];
+    // (the same words in the same order: the longest run of shared words, in order, is at least 70% of the longer line)
+    const lcs = (a, b) => { let prev = new Array(b.length + 1).fill(0); for (const x of a) { const cur = [0]; for (let j = 0; j < b.length; j++) cur.push(x === b[j] ? prev[j] + 1 : Math.max(prev[j + 1], cur[j])); prev = cur; } return prev[b.length]; };
+    const keyOf = w => {
+      const ws = w.split(' ');
+      if (ws.length >= 3) for (const k of seen) if (lcs(ws, k.ws) >= 0.7 * Math.max(ws.length, k.ws.length)) return k.key;
+      seen.push({ ws, key: w }); return w;
+    };
     for (const l of lyrics) {
-      const w = norm(l.text); if (!w) continue;
+      const w0 = norm(l.text); if (!w0) continue;
+      const w = keyOf(w0);
       // a line sung just before the 1 (a pickup) belongs to the 8 it leads into
       const t = l.t + 0.25 * (B.length > 1 ? (B[B.length - 1] - B[0]) / (B.length - 1) : 0.5);
       let j = 0; while (j + 1 < F.length && t >= startT(j + 1)) j++;

@@ -356,6 +356,15 @@
     if (n % P) txt += ` <br>That isn't whole ${word}-counts: cutting it would move every later 1 by ${n % P} count${n % P > 1 ? 's' : ''}.`;
     else txt += ` <br>That's ${n / P} whole ${word}-count${n / P > 1 ? 's' : ''}, so every later 1 stays on a 1.`;
     const ch = chordRun(a, b); if (ch) txt += ` <br>Chords: <span class="mono">${ch}</span>.`;
+    if (S.lyrSpans && S.lyrSpans.length) {
+      const inside = S.lyrSpans.filter(p => p.t >= t0 - 0.05 && p.t < t1 - 0.2);
+      const mid = tt => S.lyrSpans.find(p => tt > p.t + 0.35 && tt < p.end - 0.35);
+      const short = w => esc(w.length > 48 ? w.slice(0, 46).replace(/\s+\S*$/, '') + '…' : w);
+      if (inside.length) txt += ` <br>Words: “${short(inside[0].text)}”${inside.length > 1 ? ` … “${short(inside[inside.length - 1].text)}” (${inside.length} lines)` : ''}.`;
+      else txt += ' <br>No singing in it.';
+      const ma = mid(t0), mb = t1 < S.song.duration - 0.05 ? mid(t1) : null;
+      if (ma || mb) txt += ` <br><span class="warn-text">${[ma && `It starts in the middle of “${short(ma.text)}”`, mb && `${ma ? 'and ends' : 'It ends'} in the middle of “${short(mb.text)}”`].filter(Boolean).join(' ')}: cutting here would chop the words.</span>`;
+    }
     if (S.chords && !(n % P) && S.lay.count[a] === 1) {
       const ph = Theory.phrases(S.srcMap, S.secList), sa = srcBeat(a), sb = b + 1 < S.map.beats.length ? srcBeat(b + 1) : -1;
       if (ph.has(sa) && (sb < 0 || ph.has(sb))) txt += ' It is whole 32-count phrases, the safest kind of cut.';
@@ -395,7 +404,16 @@
     return Theory.ending(S.srcMap, S.chords, S.keys, last.t1);
   }
   /** Extra score for an edit's joins from music theory (lower is better), for fit and "try another spot". */
-  const theoryCost = edit => Theory.joins(S.srcMap, S.chords, S.keys, edit, S.secList, srcLyrics()).reduce((a, j) => a + j.penalty, 0) + ((e => e && !e.home ? 3 : 0)(endingOf(edit)));
+  const theoryCost = edit => {
+    const L = srcLyrics();
+    let c = Theory.joins(S.srcMap, S.chords, S.keys, edit, S.secList, L).reduce((a, j) => a + j.penalty, 0) + ((e => e && !e.home ? 3 : 0)(endingOf(edit)));
+    if (L) {   // the words: don't stop, or start a fade, in the middle of a line
+      const last = edit.segs[edit.segs.length - 1];
+      if (!edit.fadeOut && last.t1 < S.song.src.duration - 0.5 && Theory.cutLine(L, last.t1)) c += 6;
+      if (edit.fadeOut && Theory.cutLine(L, last.t1 - Math.min(edit.fadeOut, last.t1 - last.t0))) c += 2;
+    }
+    return c;
+  };
   /** A join that music theory flags: a jolt between chords, or a sung line cut in the middle. */
   const weakJoin = j => j && (j.motion.score < 0.4 || j.line);
   const SEC_COL = { Intro: '#6B7390', Verse: '#19A7BC', 'Pre-chorus': '#F07B24', Chorus: '#E8508A', Bridge: '#9A6BF7', Break: '#F5B83D', Instrumental: '#45A852', Drop: '#FF5D5D', Outro: '#6B7390' };
@@ -586,7 +604,9 @@
   }
   const lyricsFrom = L => L.transcribed ? 'written down from the singing on this computer, so some words may be wrong' : `${L.artist} – ${L.title}, from LRCLIB`;
   function placeLyrics() {
-    S.lyrPlaced = S.lyrics && S.lyrics.lines && S.lyrics.lines.length && S.srcMap ? Lyrics.place(S.lyrics.lines, S.srcMap, S.edit, S.lyrics.shift || 0, S.song.src.duration) : [];
+    const ok = S.lyrics && S.lyrics.lines && S.lyrics.lines.length && S.srcMap;
+    S.lyrPlaced = ok ? Lyrics.place(S.lyrics.lines, S.srcMap, S.edit, S.lyrics.shift || 0, S.song.src.duration) : [];
+    S.lyrSpans = ok ? Lyrics.spans(S.lyrics.lines, S.srcMap, S.edit, S.lyrics.shift || 0, S.song.src.duration) : [];
   }
   let lyrNow = -1;
   function showLyrics() {
@@ -609,7 +629,9 @@
     const off = L.duration && Math.abs(L.duration - S.song.src.duration) > 2;
     $('lyrInfo').innerHTML = (off ? `<b>This recording is ${Math.abs(L.duration - S.song.src.duration).toFixed(0)} s ${L.duration > S.song.src.duration ? 'shorter' : 'longer'} than the one the lyrics were timed to</b>, so the lines may sit early or late: play a line and use Earlier or Later. ` : '')
       + (L.transcribed ? `${L.lines.length} lines written down from the singing. Check them against the song: Whisper can mishear sung words. ` : '')
-      + 'Each line is shown on the count it starts on. Click a line to play from it.';
+      + 'Each line is shown on the count it starts on, and along the bottom of the counts, where it moves with your edits (a red end means an edit cuts the line). Click a line to play from it.'
+      + (!S.secAuto && S.sections ? ' <button class="linkbtn" id="lyrSecs" title="Find the verses, choruses and bridge again using these words (replaces the section names you set)">Name the sections from the words</button>' : '');
+    if ($('lyrSecs')) $('lyrSecs').onclick = () => change(S.srcMap, S.edit, 'name the sections from the words', true, autoSections(), SEC_VERSION);
     $('lyrList').innerHTML = S.lyrPlaced.map((p, i) => p.text ? `<button class="lyr-line" data-i="${i}"><span class="at">${p.eight ? `Eight ${p.eight} · ${p.count}` : Lyrics.fmt(p.t)}</span><span>${esc(p.text)}</span></button>` : '').join('');
     lyrNow = -1;
   }
@@ -1069,7 +1091,8 @@
       if (xb - xa > 26 * d) g.fillText(label, Math.max(xa, 0) + 9 * d, SEC / 2 - d);
     }
     g.translate(0, SEC);
-    const band = 30 * d, numY = band + 26 * d, waveTop = band + 40 * d, waveH = H - waveTop - 8 * d, mid = waveTop + waveH / 2;
+    const laneH = S.lyrSpans && S.lyrSpans.length ? 24 * d : 0;   // the lyrics lane along the bottom
+    const band = 30 * d, numY = band + 26 * d, waveTop = band + 40 * d, waveH = H - waveTop - 8 * d - laneH, mid = waveTop + waveH / 2;
     const B = S.map.beats, lay = S.lay;
     const first = Math.max(0, Counts.nearestBeat(S.map, t0) - 2), last = Math.min(B.length - 1, Counts.nearestBeat(S.map, t0 + sp) + 2);
     // phrase blocks (top band) and tinted columns
@@ -1130,27 +1153,35 @@
         g.setLineDash([4 * d, 4 * d]); g.beginPath(); g.moveTo(xi, waveTop); g.lineTo(xi, H); g.stroke(); g.setLineDash([]);
       }
     }
-    // lyrics: each line where it starts
-    if (S.lyrPlaced && S.lyrPlaced.length && !dense) {
+    // lyrics lane: every sung line as a bar from where it starts to where it ends, moving with the edits; a line
+    // an edit cuts in the middle shows a red end (or a red start for the part after the cut)
+    if (laneH) {
+      const ly = H - laneH, lh = laneH - 6 * d, yy = ly + 3 * d;
+      g.fillStyle = 'rgba(10,12,19,.92)'; g.fillRect(0, ly, W, laneH);
+      g.fillStyle = 'rgba(245,215,110,.25)'; g.fillRect(0, ly, W, d);
       g.font = `600 ${11.5 * d}px Inter, sans-serif`; g.textAlign = 'left'; g.textBaseline = 'middle';
-      const ly = waveTop + 10 * d, P = S.lyrPlaced;
-      for (let k = 0; k < P.length; k++) {
-        const p = P[k]; if (!p.text) continue;
-        const xa = x(p.t), xn = k + 1 < P.length ? x(P[k + 1].t) : W;
-        if (xn < 0 || xa > W) continue;
-        const room = xn - xa - 8 * d; if (room < 24 * d) continue;
-        let txt = p.text; while (txt.length > 3 && g.measureText(txt).width > room - 12 * d) txt = txt.slice(0, -2);
-        if (txt !== p.text) txt = txt.replace(/\s*\S?$/, '') + '…';
-        const w = g.measureText(txt).width + 10 * d;
-        g.fillStyle = 'rgba(14,16,24,.78)'; g.fillRect(xa, ly - 8 * d, w, 16 * d);
-        g.fillStyle = '#F5D76E'; g.fillRect(xa, ly - 8 * d, 2 * d, 16 * d); g.fillStyle = '#F3F4FA'; g.fillText(txt, xa + 6 * d, ly);
+      for (const p of S.lyrSpans) {
+        const xa = x(p.t), xb = Math.max(xa + 2 * d, x(p.end));
+        if (xb < 0 || xa > W) continue;
+        const on = now() >= p.t && now() < p.end && (playing || playFrom > 0);
+        const gr = g.createLinearGradient(xa, 0, xb, 0);
+        gr.addColorStop(0, on ? 'rgba(245,215,110,.55)' : 'rgba(245,215,110,.30)'); gr.addColorStop(1, on ? 'rgba(245,215,110,.30)' : 'rgba(245,215,110,.12)');
+        g.fillStyle = gr; g.fillRect(xa, yy, xb - xa - d, lh);
+        g.fillStyle = p.cutStart ? '#FF6B6B' : '#F5D76E'; g.fillRect(xa, yy, 2 * d, lh);
+        if (p.cutEnd) { g.fillStyle = '#FF6B6B'; g.fillRect(xb - 3 * d, yy, 3 * d, lh); }
+        const room = xb - xa - 10 * d;
+        if (room > 18 * d) {
+          let txt = (p.cutStart ? '…' : '') + p.text;
+          if (g.measureText(txt).width > room) { while (txt.length > 2 && g.measureText(txt + '…').width > room) txt = txt.slice(0, -1); txt = txt.replace(/\s+$/, '') + '…'; }
+          g.fillStyle = p.cutStart || p.cutEnd ? '#FFD0C8' : '#F3F4FA'; g.fillText(txt, xa + 6 * d, yy + lh / 2);
+        }
       }
       g.textAlign = 'center'; g.textBaseline = 'alphabetic';
     }
     // chord names where the chord changes
     if (S.chords && !dense) {
       g.font = `700 ${11 * d}px "JetBrains Mono", monospace`; g.textAlign = 'left'; g.textBaseline = 'middle';
-      const cy = waveTop + (S.lyrPlaced && S.lyrPlaced.length ? 30 : 10) * d; let lastX = -1e9, prev = -2;
+      const cy = waveTop + 10 * d; let lastX = -1e9, prev = -2;
       for (let i = Math.max(0, first - 1); i <= last; i++) {
         const c = S.chords[S.srcIndex[i]], xi = x(B[i]);
         if (c === prev) continue; prev = c; if (c < 0 || xi < lastX) continue;
@@ -1200,6 +1231,7 @@
       let lo = 0, hi = 0; for (let k = Math.floor(px * per); k < Math.floor((px + 1) * per); k++) { if (pk.mn[k] < lo) lo = pk.mn[k]; if (pk.mx[k] > hi) hi = pk.mx[k]; }
       g.fillStyle = px / W * dur < now() ? '#8F89FF' : '#4a5470'; g.fillRect(px, mid - hi * h, 1, Math.max(1, (hi - lo) * h));
     }
+    if (S.lyrSpans && S.lyrSpans.length) for (const p of S.lyrSpans) { g.fillStyle = p.cutStart || p.cutEnd ? 'rgba(255,107,107,.9)' : 'rgba(245,215,110,.75)'; g.fillRect(x(p.t), H - strip - 3 * d, Math.max(d, x(p.end) - x(p.t) - d), 2 * d); }
     S.joins.forEach((j, q) => { const ck = S.checks[q] || {}; g.fillStyle = ck.clash || ck.jump || weakJoin((S.theory || [])[q]) ? '#F5B83D' : '#E9ECF5'; g.fillRect(x(j.t) - d, 0, 2 * d, 6 * d); });
     if (S.edit.fadeOut) { const xf = x(S.song.duration - S.edit.fadeOut); const gr = g.createLinearGradient(xf, 0, W, 0); gr.addColorStop(0, 'rgba(14,17,25,0)'); gr.addColorStop(1, 'rgba(14,17,25,.75)'); g.fillStyle = gr; g.fillRect(xf, 0, W - xf, H - strip); }
     const xa = x(S.view.start), xb = x(S.view.start + span());
