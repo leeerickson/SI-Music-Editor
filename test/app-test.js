@@ -44,7 +44,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     const s = await w.evaluate(() => ({ engine: window.SME.engine, n: window.SME.map.beats.length, bpm: document.getElementById('chipBpm').textContent }));
     console.log('      mapped in', ((Date.now() - t0) / 1000).toFixed(1), 's:', JSON.stringify(s));
     // which processor found the beats (a CI machine with a graphics card shows whether it agreed with the CPU)
-    console.log('      beats found on:', JSON.stringify(await w.evaluate(() => ({ device: window.SME.device, gpu: window.SME.gpuState(), off: localStorage.getItem('sme-gpu-off') }))));
+    console.log((process.env.CI ? '::notice::' : '      ') + 'beats found on: ' + JSON.stringify(await w.evaluate(() => ({ device: window.SME.device, gpu: window.SME.gpuState(), off: localStorage.getItem('sme-gpu-off') }))));
     assert.strictEqual(s.engine, 'beat-this'); assert(s.n > 75); assert(/12[34]\.\d BPM/.test(s.bpm));
     assert.strictEqual(await w.locator('#zoomLabel').innerText(), '2 eights', 'opens on about a quarter of the song (11 eights)');
     assert.deepStrictEqual(await w.evaluate(() => window.steps), ['1', '2', '4', '5', '6', '7', '8'], 'every loading step in order (no model yet, so no learning step): ' + JSON.stringify(await w.evaluate(() => window.steps)));
