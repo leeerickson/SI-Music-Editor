@@ -65,7 +65,7 @@
     if (!stretchReady) stretchReady = (async () => {
       await ctx.audioWorklet.addModule(STRETCH);
       const st = await SignalsmithStretch(ctx);
-      await st.configure({ preset: 'default' });
+      await st.configure(Effects.STRETCH_LIVE);
       stretch = st; return st;
     })().catch(e => { stretchReady = null; throw e; });
     return stretchReady;
@@ -537,15 +537,31 @@
     $('speed').closest('label').classList.toggle('changed', Math.abs(r - 1) > 0.001);
     $('speed').closest('label').title = `Faster or slower without changing the key${t && t.bpm ? ` (${(t.bpm * r).toFixed(1)} BPM)` : ''}. Double-click for normal speed. The saved song uses it too.`;
   }
+  /** Change the speed while the stretcher plays, without stopping: the stretcher glides on from where it is at the
+   *  new rate (no restart, no jump back, no gap). Returns false if the song isn't playing through the stretcher. */
+  function glideTo(r) {
+    if (!playing || !stretchOn || !stretch) return false;
+    const t = now(), at = ctx.currentTime;
+    playFrom = t; playAt = at; S.speed = r;
+    stretch.schedule({ active: true, rate: r, output: at });
+    nextClick = S.map ? Counts.nearestBeat(S.map, t - 0.001) : 0; if (S.map && S.map.beats[nextClick] < t - 0.001) nextClick++;
+    return true;
+  }
   function setSpeed(r) {
     if (!S.song) return;
     r = Math.max(0.5, Math.min(1.5, Math.round(r * 100) / 100));
     const was = playing, t = now();
-    S.speed = r; save(); showSpeed(); refresh();
-    if (was) play(t);
+    if (!glideTo(r)) { S.speed = r; if (was) play(t); }
+    save(); showSpeed(); refresh();
   }
   let speedTimer = 0;
-  $('speed').oninput = () => { $('speedOut').textContent = `${Math.round(+$('speed').value * 100)}%`; clearTimeout(speedTimer); speedTimer = setTimeout(() => setSpeed(+$('speed').value), 120); };
+  // while the slider moves, the music follows it at once; the rest (saving, the BPM) catches up when it stops
+  $('speed').oninput = () => {
+    const r = Math.max(0.5, Math.min(1.5, Math.round(+$('speed').value * 100) / 100));
+    $('speedOut').textContent = `${Math.round(r * 100)}%`;
+    glideTo(r);
+    clearTimeout(speedTimer); speedTimer = setTimeout(() => setSpeed(r), 150);
+  };
   $('speed').ondblclick = () => setSpeed(1);
 
   // ---------- lyrics (LRCLIB), placed on the counts ----------

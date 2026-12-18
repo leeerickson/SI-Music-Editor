@@ -307,7 +307,11 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.evaluate(() => window.SME.play(2));
     await w.waitForFunction(() => window.SME.now() > 2.05, null, { timeout: 10000 });
     const a = await w.evaluate(() => window.SME.now()); await w.waitForTimeout(1000); const b = await w.evaluate(() => window.SME.now());
-    await w.evaluate(() => window.SME.stop());
+    // moving the slider while it plays glides to the new speed: no restart, no jump back
+    const g = await w.evaluate(async () => { const S = window.SME, el = document.getElementById('speed'); const before = S.now(); el.value = 0.6; el.dispatchEvent(new Event('input')); const right = S.now(); await new Promise(r => setTimeout(r, 1000)); return { before, right, after: S.now(), playing: !document.querySelector('#playIcon use[href="#i-play"]') }; });
+    assert(g.playing && g.right >= g.before - 0.01, 'kept playing from the same place: ' + JSON.stringify(g));
+    assert(Math.abs((g.after - g.right) - 0.6) < 0.15, 'then moves 0.6 s a second: ' + JSON.stringify(g));
+    await w.evaluate(() => window.SME.stop()); await w.evaluate(() => window.SME.setSpeed(0.8));
     assert(Math.abs((b - a) - 0.8) < 0.15, 'one second of play moves 0.8 s through the song: ' + (b - a));
     const r = await w.evaluate(async () => {
       const S = window.SME, sr = S.song.src.sampleRate, inp = S.song.rendered[0], out = await S.stretchRender();
