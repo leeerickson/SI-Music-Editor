@@ -504,3 +504,14 @@ main:has(#busy:not([hidden])) #empty{visibility:hidden}
 .word-foot{display:flex; gap:8px; align-items:center}
 .tx-btns{display:inline-flex; gap:4px}
 canvas.wording{cursor:text}
+
+/* Song and lyrics: what was fixed as the song opened */
+.fixp{margin-top:12px}
+.fix-list{margin:0; padding:0; list-style:none; display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:6px 14px}
+.fix-list li{position:relative; padding:6px 10px 6px 28px; border-radius:8px; background:rgba(26,168,190,.08); border:1px solid rgba(26,168,190,.25)}
+.fix-list li::before{content:'✓'; position:absolute; left:10px; top:6px; color:#1AA8BE; font-weight:700}
+.fix-list li.same{background:transparent; border-color:var(--line); color:var(--muted, #9aa3b5)}
+.fix-list li.same::before{content:'·'}
+.fix-list li.warn{background:rgba(245,190,40,.08); border-color:rgba(245,190,40,.35)}
+.fix-list li.warn::before{content:'!'; color:#F5BE28}
+#chipFixed{cursor:pointer}

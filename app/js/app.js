@@ -863,12 +863,18 @@
   /** What "Reviewing and fixing audio" did to the open song, in the header. */
   function showFixed() {
     const fx = S.song && S.song.fixed, c = $('chipFixed');
-    if (!fx) { c.hidden = true; return; }
+    if (!fx) { c.hidden = true; $('fixPanel').hidden = true; return; }
     const big = fx.flipped || fx.filled || fx.bad || fx.dc || fx.bassCentred;
     c.hidden = false; c.classList.toggle('warn', !!fx.clipped);
     c.textContent = big ? 'Audio fixed' : fx.clipped ? 'Audio levelled · clipped' : 'Audio levelled';
-    c.title = 'Reviewed and fixed as it opened: ' + fx.notes.join('; ') + '. The saved song has these fixes.';
+    c.title = 'Reviewed and fixed as it opened: ' + fx.notes.join('; ') + '. The saved song has these fixes. Click to see them on the Song and lyrics tab.';
+    // the same list on the Song and lyrics tab, one line per fix
+    const src = S.song.src, cap = t => t[0].toUpperCase() + t.slice(1);
+    $('fixPanel').hidden = false;
+    $('fixFile').textContent = `${fmt(src.duration, 0)} · ${(src.sampleRate / 1000).toFixed(src.sampleRate % 1000 ? 1 : 0)} kHz · ${src.numberOfChannels === 1 ? 'mono' : 'stereo'}`;
+    $('fixList').innerHTML = fx.notes.map(n => `<li class="${/clipped spot|may sound thin/.test(n) ? 'warn' : /already at/.test(n) ? 'same' : ''}">${esc(cap(n))}</li>`).join('');
   }
+  $('chipFixed').onclick = () => { showTab('song'); $('fixPanel').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
   function learnChip(text) { const c = $('chipLearn'); c.hidden = !text; c.textContent = text || ''; }
   /** Downloads the model if it isn't here yet (start-up, or the panel's button). Resolves true when it's ready. */
   function getModel() {

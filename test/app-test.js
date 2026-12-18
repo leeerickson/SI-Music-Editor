@@ -322,6 +322,14 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.waitForFunction(() => /Spotify/.test(document.getElementById('findOut').textContent), null, { timeout: 10000 });
     assert.strictEqual(await w.evaluate(() => window.SME.found.title), 'Rodeo In Space');
   });
+  await t('the Song and lyrics tab lists what was fixed as the song opened (the header chip goes there)', async () => {
+    await tab(w, 'edit'); await w.click('#chipFixed');
+    assert.strictEqual(await w.locator('.tab-page[data-tab="song"]').isHidden(), false, 'the chip opens the Song and lyrics tab');
+    const items = await w.locator('#fixList li').allInnerTexts();
+    assert(items.length >= 1 && items.some(x => /loudest peak/i.test(x)), JSON.stringify(items));
+    assert(/kHz/.test(await w.locator('#fixFile').innerText()));
+    await shot(w, '14b-fixed-list');
+  });
   await t('lyrics: found song brings its timed lyrics from LRCLIB, shown on the counts; Later moves them', async () => {
     await tab(w, 'song'); await w.evaluate(() => { window.SME_PLAYLOG = []; });
     await w.waitForFunction(() => document.querySelectorAll('.lyr-line').length > 0, null, { timeout: 10000 });

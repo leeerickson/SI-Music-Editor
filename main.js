@@ -1,6 +1,6 @@
 // SI Music Editor: Electron main process. Window, menus, file dialogs, the analysis cache, and the beat model
 // (run in a utility process so a 20-second analysis never freezes the window).
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, utilityProcess, net, protocol, ShareMenu } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, utilityProcess, net, protocol, ShareMenu, screen } = require('electron');
 const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const pkg = require('./package.json');
 const Links = require('./songlinks.js');
@@ -42,7 +42,7 @@ function splashStep(id, detail, again) {
 function showMain() {
   if (mainShown || !win || win.isDestroyed()) return;
   mainShown = true;
-  if (!process.env.SME_HIDDEN) win.show();
+  if (!process.env.SME_HIDDEN) { if (win.smeMaximise) win.maximize(); win.show(); }
   const s = splash; splash = null;
   if (s && !s.isDestroyed()) setTimeout(() => { if (!s.isDestroyed()) s.close(); }, 350); // a moment, so it doesn't flicker
 }
@@ -54,11 +54,15 @@ ipcMain.on('boot:done', e => {
 });
 
 function createWindow() {
+  // never taller or wider than the screen minus the taskbar (on a laptop at 150% the bottom of the Sound tab was
+  // under the taskbar), and a screen smaller than the usual size opens the window maximised
+  const wa = screen.getPrimaryDisplay().workAreaSize, small = wa.width < 1360 || wa.height < 860;
   win = new BrowserWindow({
-    width: 1360, height: 860, minWidth: 980, minHeight: 620, backgroundColor: '#0E1119', show: false,
+    width: Math.min(1360, wa.width), height: Math.min(860, wa.height), minWidth: Math.min(980, wa.width), minHeight: Math.min(560, wa.height), center: true, backgroundColor: '#0E1119', show: false,
     title: pkg.productName, icon: path.join(__dirname, 'app', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
+  win.smeMaximise = small;
   createSplash();
   mainShown = false;
   const fallback = setTimeout(showMain, 25000);
