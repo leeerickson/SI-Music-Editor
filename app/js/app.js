@@ -552,6 +552,7 @@
     const t = S.map ? Counts.tempo(S.map) : null;
     $('speedOut').textContent = `${Math.round(r * 100)}%`;
     $('speed').closest('label').classList.toggle('changed', Math.abs(r - 1) > 0.001);
+    $('speedReset').disabled = Math.abs(r - 1) <= 0.001;
     $('speed').closest('label').title = `Faster or slower without changing the key${t && t.bpm ? ` (${(t.bpm * r).toFixed(1)} BPM)` : ''}. Double-click for normal speed. The saved song uses it too.`;
   }
   /** Change the speed while the stretcher plays, without stopping: the stretcher glides on from where it is at the
@@ -580,6 +581,7 @@
     clearTimeout(speedTimer); speedTimer = setTimeout(() => setSpeed(r), 150);
   };
   $('speed').ondblclick = () => setSpeed(1);
+  $('speedReset').onclick = () => setSpeed(1);
 
   // ---------- lyrics (LRCLIB), placed on the counts ----------
   async function findLyrics(q) {

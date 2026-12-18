@@ -313,6 +313,11 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.evaluate(() => window.SME.setSpeed(0.8));
     assert.strictEqual(await w.locator('#speedOut').innerText(), '80%');
     assert(/at 80%/.test(await w.locator('#chipBpm').innerText()));
+    // the small reset button puts it back to normal speed
+    assert(await w.locator('#speedReset').isEnabled());
+    await w.click('#speedReset');
+    assert.strictEqual(await w.locator('#speedOut').innerText(), '100%'); assert(await w.locator('#speedReset').isDisabled());
+    await w.evaluate(() => window.SME.setSpeed(0.8));
     await w.evaluate(() => window.SME.play(2));
     await w.waitForFunction(() => window.SME.now() > 2.05, null, { timeout: 10000 });
     const a = await w.evaluate(() => window.SME.now()); await w.waitForTimeout(1000); const b = await w.evaluate(() => window.SME.now());
