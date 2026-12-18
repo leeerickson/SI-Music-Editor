@@ -139,6 +139,7 @@
   async function open(file) {
     if (!file) return;
     stop(); showBusy('Opening the song', 0, '');
+    S.opening = true; lyricsWhileOpening = false;
     try {
       const f = await api.readSong(file);
       audio();
@@ -146,7 +147,7 @@
       const src = await decodeAt(f.bytes, Edit.sampleRateOf(new Uint8Array(f.bytes)));
       const srcCh = []; for (let c = 0; c < src.numberOfChannels; c++) srcCh.push(src.getChannelData(c));
       S.song = { name: f.name, path: f.path, hash: f.hash, src, srcCh, buffer: src, duration: src.duration };
-      S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); S.fx = Effects.tidy(null); S.lyrics = null; S.lyrPlaced = []; S.speed = 1; S.secAuto = 0;
+      S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); findInfo(''); S.fx = Effects.tidy(null); S.lyrics = null; S.lyrPlaced = []; S.speed = 1; S.secAuto = 0;
       const cached = await api.cacheGet(f.hash);
       if (cached && cached.version === CACHE_VERSION && cached.map) {
         S.srcMap = cached.map; S.detected = cached.detected || cached.map; S.engine = cached.engine; S.note = cached.note || '';
@@ -156,14 +157,22 @@
         if (cached.fx) S.fx = Effects.tidy(cached.fx);
         if (cached.lyrics) S.lyrics = cached.lyrics;
         if (cached.speed > 0) S.speed = cached.speed;
-      } else await analyse();
+      }
+      // identify the song (AcoustID, then the stores and the lyrics) while the beats are mapped
+      if (!S.found) identifySong(true).catch(e => findInfo(`<b>Couldn't identify it:</b> ${esc(e.message || e)}`));
+      if (!(cached && cached.version === CACHE_VERSION && cached.map)) await analyse();
       S.undo = []; S.redo = []; S.pick = -1; S.sel = null; playFrom = 0;
+      S.opening = false;
       rebuild();
+      // lyrics that arrived while the beats were mapped help name the sections
+      if (lyricsWhileOpening && S.secAuto && S.lyrics && S.lyrics.lines && S.lyrics.lines.length) { S.sections = autoSections(); S.secList = Sections.list(S.srcMap, S.sections); }
+      save();
       // open on the whole song; Ctrl 0 (or Whole song) zooms in to where the counts start
       if (isFinite(ZOOMS[S.view.zoom])) zoomBefore = S.view.zoom;
       S.view.zoom = ZOOMS.length - 1; S.view.start = 0;
-      showEditor(); showFound(); findInfo(''); fxApply(false); showLyrics(); showSpeed();
+      showEditor(); showFound(); fxApply(false); showLyrics(); showSpeed();
     } catch (e) {
+      S.opening = false;
       hideBusy(); alertNote(`Couldn't open ${file.split(/[\\/]/).pop()}: ${e.message}`);
       if (!S.song) { $('empty').hidden = false; }
     }
@@ -191,7 +200,9 @@
     S.detected = Counts.clone(S.srcMap);
     await save();
   }
-  const save = () => S.song && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, secAuto: S.secAuto, found: S.found, fx: S.fx, lyrics: S.lyrics, speed: S.speed, name: S.song.name });
+  let lyricsWhileOpening = false;
+  // nothing is saved while a song opens (the map on screen is still the last song's)
+  const save = () => S.song && !S.opening && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, secAuto: S.secAuto, found: S.found, fx: S.fx, lyrics: S.lyrics, speed: S.speed, name: S.song.name });
 
   /** Make the edited song from the song and the edit: its beat map, its audio, its waveform. */
   let renderedFor = null;
@@ -401,15 +412,18 @@
   const findInfo = html => { $('findInfo').innerHTML = html; };
   let linkTimer = 0;
   /** Identify the song from its fingerprint (AcoustID), then find where to buy it. */
-  async function identifySong() {
+  async function identifySong(auto) {
     if (!S.song) return;
-    const st = await api.idState();
-    if (!st.client) { findInfo('Song ID needs this build\'s AcoustID key, which isn\'t in yet. You can still paste a Spotify link or type the song name.'); return; }
-    findInfo('Listening for a fingerprint…');
+    const song = S.song, st = await api.idState();
+    if (!st.client) { if (!auto) findInfo('Song ID needs this build\'s AcoustID key, which isn\'t in yet. You can still paste a Spotify link or type the song name.'); return; }
+    findInfo(auto ? 'Identifying the song while the beats are mapped…' : 'Listening for a fingerprint…');
     const fp = await fingerprintSong();
+    if (S.song !== song) return;
     findInfo('Asking AcoustID…');
     const r = await api.identify(fp);
-    if (r.needUser) return connectAcoustID();
+    if (S.song !== song) return;
+    // on its own the app never opens a web page: the teacher connects AcoustID with the Identify button
+    if (r.needUser) { if (auto) { findInfo('Song ID needs a free AcoustID sign-in, once per computer: press <b>Identify this song</b>.'); return; } return connectAcoustID(); }
     if (r.error) { findInfo(`<b>Couldn't identify it:</b> ${esc(r.error)}`); return; }
     if (!r.matches.length) { findInfo('<b>AcoustID doesn\'t know this recording.</b> Type the artist and song name instead (remixes and dance edits often aren\'t listed).'); return; }
     await findLinks({ artist: r.matches[0].artist, title: r.matches[0].title, seconds: S.song.src.duration }, r.matches);
@@ -439,7 +453,8 @@
   }
   async function findLinks(q, matches) {
     findInfo('Looking for it in the stores…');
-    const r = await api.findLinks(q);
+    const song = S.song, r = await api.findLinks(q);
+    if (S.song !== song) return;
     if (r.error) { findInfo(`<b>Couldn't look it up:</b> ${esc(r.error)}`); return; }
     S.found = { ...r, matches: (matches || []).slice(0, 4) }; save();
     findInfo(''); showFound();
@@ -490,10 +505,12 @@
   // ---------- lyrics (LRCLIB), placed on the counts ----------
   async function findLyrics(q) {
     $('lyrPanel').hidden = false; $('lyrInfo').textContent = 'Looking for the lyrics…'; $('lyrList').innerHTML = '';
-    const r = await api.findLyrics(q);
+    const song = S.song, r = await api.findLyrics(q);
+    if (S.song !== song) return;
     if (r.error) { $('lyrInfo').innerHTML = `<b>Couldn't get the lyrics:</b> ${esc(r.error)}`; return; }
-    if (r.none) { S.lyrics = { none: true, title: q.title }; save(); showLyrics(); return; }
+    if (r.none) { S.lyrics = { none: true, title: q.title }; save(); if (!S.opening) showLyrics(); return; }
     S.lyrics = { ...r, lines: Lyrics.parse(r.synced), shift: 0 }; save();
+    if (S.opening) { lyricsWhileOpening = true; return; }   // placed when the song has opened
     placeLyrics(); showLyrics(); draw();
     // words help find the sections (a chorus comes back with the same words): find them again, unless the teacher named them
     if (S.secAuto && S.lyrics.lines.length) { const ns = autoSections(); if (JSON.stringify(ns) !== JSON.stringify(S.sections)) change(S.srcMap, S.edit, 'name the sections from the lyrics', true, ns, SEC_VERSION); }
@@ -1041,7 +1058,7 @@
   $('btnExport').onclick = exportCounts;
   $('edCut').onclick = edits.cut; $('edMove').onclick = edits.move; $('edRepeat').onclick = edits.repeat; $('edFade').onclick = edits.fade;
   $('edOriginal').onclick = edits.original;
-  $('findId').onclick = identifySong; $('findGo').onclick = findTyped; $('findQ').onkeydown = e => { if (e.key === 'Enter') findTyped(); };
+  $('findId').onclick = () => identifySong(false); $('findGo').onclick = findTyped; $('findQ').onkeydown = e => { if (e.key === 'Enter') findTyped(); };
   $('fitGo').onclick = makeFit; $('fitTime').onkeydown = e => { if (e.key === 'Enter') makeFit(); }; $('edTry').onclick = edits.another; $('edHear').onclick = hearJoin; $('btnSave').onclick = saveSong;
   $('chkSnap').onchange = () => { if (S.sel && S.map) S.sel = snapSel(S.sel.a, S.sel.b); refresh(); };
   async function exportCounts() {

@@ -48,7 +48,9 @@
 
   // Settings per song: { fixer: { on, v }, verb: { on, v } }, v = the values the teacher changed from the
   // plugin's defaults (by parameter symbol); everything else is the plugin's own default.
-  const DEFAULTS = () => ({ fixer: { on: false, v: {} }, verb: { on: false, v: {} } });
+  // a new song starts with both on: Audio Fixer's Gentle Music Master and Mid Verb's Studio Booth (Lee's choice)
+  const START = { fixer: 'gentle', verb: 'booth' };
+  const DEFAULTS = () => ({ fixer: { on: true, v: { ...FIXER_PRESETS.find(p => p.id === START.fixer).v } }, verb: { on: true, v: { ...VERB_PRESETS.find(p => p.id === START.verb).v } } });
   function tidy(fx) {
     const d = DEFAULTS(); fx = fx || {};
     const one = (k, x) => {

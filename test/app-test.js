@@ -210,6 +210,8 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   });
   await t('find this song: identify (connecting AcoustID once), then buy and stream links; a Spotify link works too', async () => {
     await w.evaluate(() => document.querySelector('.findp').scrollIntoView());
+    // opening the song already tried (no web page opened on its own): AcoustID needs the one-time sign-in first
+    assert(/press Identify this song/.test(await w.locator('#findInfo').innerText()), 'identified while mapping: ' + await w.locator('#findInfo').innerText());
     await w.click('#findId');
     await w.waitForFunction(() => /ABCD-1234/.test(document.getElementById('findInfo').textContent), null, { timeout: 30000 });
     assert.deepStrictEqual(await app.evaluate(() => global.smeOpened), ['https://acoustid.org/link?code=ABCD-1234'], 'the approve page opened');
@@ -243,14 +245,16 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   });
   await t('Audio Fixer and Mid Verb: every plugin control with its defaults, presets, heard live, saved song has them in', async () => {
     await w.evaluate(() => document.querySelector('.fxp').scrollIntoView());
-    assert.strictEqual(await w.locator('#fxFixerOn').isChecked(), false, 'off until the teacher turns them on');
-    assert.strictEqual(await w.locator('#fxPreset').inputValue(), 'fresh', 'the plugin\'s defaults to start');
+    assert.strictEqual(await w.locator('#fxFixerOn').isChecked(), true, 'on from the start');
+    assert.strictEqual(await w.locator('#fxPreset').inputValue(), 'gentle', 'Gentle Music Master to start');
+    assert.strictEqual(await w.locator('#fxVerbPreset').inputValue(), 'booth', 'Studio Booth to start');
+    assert.strictEqual(await w.evaluate(() => window.SME.fx.verb.on), true, 'Mid Verb on from the start');
     assert.strictEqual(await w.locator('#fxFixerSimple .fx-sl').count(), 10);
     await w.click('#fxView button[data-v=detail]');
     assert.strictEqual(await w.locator('#fxFixerDetail .fx-sl').count(), 9 + 24 + 6, 'every setting of the plugin');
     assert.strictEqual(await w.locator('#fxVerbCtl .fx-sl').count(), 6);
     assert.strictEqual(await w.locator('#fxFixerDetail [data-sym=b1_thr] output').innerText(), '-20.0 dB');
-    assert.strictEqual(await w.locator('#fxFixerDetail [data-sym=ceiling] output').innerText(), '-0.3 dB');
+    assert.strictEqual(await w.locator('#fxFixerDetail [data-sym=ceiling] output').innerText(), '-1.0 dB', 'Gentle Music Master sets the ceiling');
     await w.selectOption('#fxPreset', 'youtube');
     assert.strictEqual(await w.locator('#fxFixerOn').isChecked(), true);
     assert.strictEqual(await w.locator('#fxFixerSimple [data-sym=glue] output').innerText(), '75%');
