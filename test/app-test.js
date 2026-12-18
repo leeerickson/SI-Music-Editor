@@ -380,6 +380,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.waitForFunction(() => [...document.querySelectorAll('#fxFixerSimple canvas, #fxVerbCtl canvas')].every(c => { if (!c.width) return false; const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < px.length; i += 4) if (px[i] > 20) return true; return false; }), null, { timeout: 5000 });
     const glue = w.locator('#fxFixerSimple [data-sym=glue] input');
     assert(Math.abs(+await glue.inputValue() - 750) <= 1, 'the preset slid the cap to 75%');
+    await glue.scrollIntoViewIfNeeded();   // the mouse goes by place on the screen: the slider has to be there
     const gb = await glue.boundingBox(); await w.mouse.move(gb.x + 8 + (gb.width - 16) * 0.75, gb.y + gb.height / 2); await w.mouse.down(); await w.mouse.move(gb.x + 8 + (gb.width - 16) * 0.3, gb.y + gb.height / 2, { steps: 8 }); await shot(w, '14a-drag'); await w.mouse.up();
     const gv = parseInt(await w.locator('#fxFixerSimple [data-sym=glue] output').innerText(), 10); assert(Math.abs(gv - 30) <= 2, 'dragged to 30%: ' + gv);
     await w.selectOption('#fxPreset', 'youtube'); await w.evaluate(() => window.SME.play(5)); await w.waitForTimeout(800); await shot(w, '14b-tiles-playing'); await w.evaluate(() => window.SME.stop());
