@@ -418,6 +418,30 @@ const refDir = path.join(R, 'test', 'ref');
     assert.deepStrictEqual(lines.map(l => [l.t, l.text]), [[3, 'Hello there'], [6, 'Second']]);
     assert.strictEqual(Transcribe.chunkCount(25), 1); assert.strictEqual(Transcribe.chunkCount(180), 9);
   });
+  await t('reviewing and fixing audio: broken samples, offset, out of phase, a missing side, clipping, the peak at 98%', () => {
+    const AF = require(path.join(R, 'app', 'js', 'audiofix.js')), sr = 8000, n = sr * 2;
+    const L = new Float32Array(n), Rr = new Float32Array(n);
+    for (let i = 0; i < n; i++) { L[i] = 0.4 * Math.sin(2 * Math.PI * 220 * i / sr) + 0.05; Rr[i] = -L[i] + 0.1; }
+    L[100] = NaN; L[200] = Infinity;
+    for (let i = 4000; i < 4010; i++) L[i] = 1;   // a clipped spot
+    let r = AF.fix([L, Rr], sr);
+    assert.strictEqual(r.bad, 2); assert(r.dc && r.flipped && r.clipped === 1, JSON.stringify(r));
+    let pk = 0, c = 0, ll = 0, rr = 0; for (let i = 0; i < n; i++) { pk = Math.max(pk, Math.abs(L[i]), Math.abs(Rr[i])); c += L[i] * Rr[i]; ll += L[i] * L[i]; rr += Rr[i] * Rr[i]; }
+    assert(Math.abs(pk - 0.98) < 1e-4, 'peak ' + pk); assert(c / Math.sqrt(ll * rr) > 0.9, 'in phase now');
+    assert(r.notes.some(x => /out of phase/.test(x)) && r.notes.some(x => /98%/.test(x)));
+    // a stereo file with one side missing plays the other side on both
+    const A = new Float32Array(n).map((_, i) => 0.2 * Math.sin(i / 7)), B = new Float32Array(n);
+    r = AF.fix([A, B], sr); assert.strictEqual(r.filled, 'right'); assert(Math.abs(B[123] - A[123]) < 1e-9);
+    // bass out of phase between the sides gets centred; the highs keep their stereo
+    const BL = new Float32Array(n), BR = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const lo = 0.15 * Math.sin(2 * Math.PI * 50 * i / sr), hi = 0.3 * Math.sin(2 * Math.PI * 2000 * i / sr); BL[i] = lo + hi; BR[i] = -lo + 0.3 * Math.sin(2 * Math.PI * 2000 * i / sr + 1); }
+    r = AF.fix([BL, BR], sr); assert(r.bassCentred && !r.flipped, JSON.stringify(r));
+    let s50 = 0; for (let i = sr / 2; i < n - sr / 2; i++) s50 += (BL[i] - BR[i]) * Math.sin(2 * Math.PI * 50 * i / sr);
+    assert(Math.abs(s50 / (n - sr)) < 0.05, 'the 50 Hz is the same on both sides now: ' + s50 / (n - sr));
+    // already right: only levelled
+    const M = new Float32Array(n).map((_, i) => 0.98 * Math.sin(i / 5));
+    r = AF.fix([M], sr); assert(!r.gainDb && !r.dc && !r.flipped, JSON.stringify(r));
+  });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

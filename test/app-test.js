@@ -37,13 +37,13 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     // the loading notes change colour step by step
     await w.evaluate(() => { window.steps = []; new MutationObserver(() => { const s = document.getElementById('busy').dataset.step; if (s && window.steps[window.steps.length - 1] !== s) window.steps.push(s); }).observe(document.getElementById('busy'), { attributes: true }); });
     await w.evaluate(f => window.SME.open(f), song);
-    await w.waitForFunction(() => window.steps.includes('3'), null, { timeout: 120000 }); await shot(w, '01b-loading');
+    await w.waitForFunction(() => window.steps.includes('4'), null, { timeout: 120000 }); await shot(w, '01b-loading');
     await w.waitForFunction(() => window.SME.map && !document.getElementById('editor').hidden, null, { timeout: 180000 });
     const s = await w.evaluate(() => ({ engine: window.SME.engine, n: window.SME.map.beats.length, bpm: document.getElementById('chipBpm').textContent }));
     console.log('      mapped in', ((Date.now() - t0) / 1000).toFixed(1), 's:', JSON.stringify(s));
     assert.strictEqual(s.engine, 'beat-this'); assert(s.n > 75); assert(/12[34]\.\d BPM/.test(s.bpm));
     assert.strictEqual(await w.locator('#zoomLabel').innerText(), 'Whole song', 'opens on the whole song');
-    assert.deepStrictEqual(await w.evaluate(() => window.steps), ['1', '2', '3', '4', '5'], 'every loading step in order');
+    assert.deepStrictEqual(await w.evaluate(() => window.steps), ['1', '2', '4', '5', '6', '7'], 'every loading step in order (no model yet, so no learning step)');
     await w.click('#btnZoomAll'); assert.strictEqual(await w.locator('#zoomLabel').innerText(), '4 eights');
   });
   await shot(w, '02-mapped');
@@ -414,8 +414,10 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert((await x.evaluate(() => window.sme.txState())).installed);
     let chip = false; await x.exposeFunction('sawChip', () => { chip = true; });
     await x.evaluate(() => new MutationObserver(() => { const c = document.getElementById('chipLearn'); if (!c.hidden && /Learning the song/.test(c.textContent)) window.sawChip(); }).observe(document.getElementById('chipLearn'), { attributes: true, childList: true, characterData: true, subtree: true }));
+    await x.evaluate(() => { window.steps = []; new MutationObserver(() => { const b = document.getElementById('busy'); if (b.dataset.step === '3' && /Learning the song/.test(document.getElementById('busyTitle').textContent)) window.steps.push('learn'); }).observe(document.getElementById('busy'), { attributes: true, subtree: true, childList: true, characterData: true }); });
     await x.evaluate(f => window.SME.open(f), fresh);
     await x.waitForFunction(() => window.SME.found && window.SME.found.title === 'Hold On To The Sky', null, { timeout: 60000 });
+    assert((await x.evaluate(() => window.steps)).includes('learn'), 'the opening card said Learning the song');
     assert(chip, 'the Learning the song chip showed');
     await x.waitForFunction(() => window.SME.lyrics && !window.SME.lyrics.transcribed && window.SME.lyrics.lines.length === 4, null, { timeout: 10000 });
     assert(/Found from the words/.test(await x.locator('#findInfo').innerText()));

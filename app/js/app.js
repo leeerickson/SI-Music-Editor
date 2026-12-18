@@ -147,7 +147,11 @@
       // decode at the file's own sample rate, so a saved edit keeps it (playback resamples on the fly)
       const src = await decodeAt(f.bytes, Edit.sampleRateOf(new Uint8Array(f.bytes)));
       const srcCh = []; for (let c = 0; c < src.numberOfChannels; c++) srcCh.push(src.getChannelData(c));
-      S.song = { name: f.name, path: f.path, hash: f.hash, tags: f.tags || {}, src, srcCh, buffer: src, duration: src.duration };
+      // the first check: errors, phase and level, fixed before anything listens to the song
+      showBusy('Reviewing and fixing audio', 0.6, 'Checking for errors, phase and level'); await painted();
+      const fixed = AudioFix.fix(srcCh, src.sampleRate, { peak: 0.98 });
+      showBusy('Reviewing and fixing audio', 1, fixed.notes[0] ? fixed.notes[0][0].toUpperCase() + fixed.notes[0].slice(1) : 'Done'); await painted();
+      S.song = { name: f.name, path: f.path, hash: f.hash, tags: f.tags || {}, fixed, src, srcCh, buffer: src, duration: src.duration };
       S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); findInfo(''); S.fx = Effects.tidy(null); S.lyrics = null; S.lyrPlaced = []; S.speed = 1; S.secAuto = 0;
       if (proj && proj.song && proj.song.hash && proj.song.hash !== f.hash) alertNote(`${f.name} isn't quite the same recording the project was made with, so the counts and edits may not fit it.`);
       const cached = proj && proj.state ? { ...proj.state, version: CACHE_VERSION } : await api.cacheGet(f.hash);
@@ -163,6 +167,13 @@
       }
       // find the song from its file (tags, name) while the beats are mapped; its words come once it's learned
       S.findP = S.found ? null : findSong(true).catch(e => findInfo(`<b>Couldn't look it up:</b> ${esc(e.message || e)}`));
+      // learn the song (its words) on the opening card, when the model is here and the song has no timed lyrics yet
+      if (S.findP) { try { await S.findP; } catch (_) {} }
+      if (needsWords() && !(S.lyrics && (S.lyrics.transcribed || S.lyrics.learned)) && (await api.txState()).installed) {
+        showBusy('Learning the song', 0, 'Getting it ready'); $('busySkip').hidden = false;
+        await transcribe(true, (text, f) => showBusy('Learning the song', f, text));
+        $('busySkip').hidden = true;
+      }
       if (!(cached && cached.version === CACHE_VERSION && cached.map)) await analyse();
       S.undo = []; S.redo = []; S.pick = -1; S.sel = null; playFrom = 0;
       S.opening = false;
@@ -175,6 +186,7 @@
       if (isFinite(ZOOMS[S.view.zoom])) zoomBefore = S.view.zoom;
       S.view.zoom = ZOOMS.length - 1; S.view.start = 0;
       showEditor(); showFound(); fxApply(false); showLyrics(); showSpeed(); showTab('counts');
+      showFixed();
       learnSong();
     } catch (e) {
       S.opening = false;
@@ -258,11 +270,11 @@
 
   // ---------- UI state ----------
   function showBusy(title, p, stage) { $('busy').hidden = false; $('busyTitle').textContent = title; $('busyFill').style.width = (p * 100).toFixed(1) + '%'; $('busyStage').textContent = stage; busyStep(title, stage); }
-  /** Which step a song is on while it loads (1 open, 2 listen, 3 beats, 4 counts, 5 chords and sections): the dancing
+  /** Which step a song is on while it loads (1 open, 2 review and fix the audio, 3 learn the song, 4 listen, 5 beats, 6 counts, 7 chords and sections): the dancing
    *  notes and the bar take that step's colour, and the steps below light up as they pass. */
   function busyStep(title, stage) {
     const t = `${title} ${stage}`;
-    const n = /chord|section|ready/i.test(t) ? 5 : /count|done/i.test(stage) ? 4 : /beats/i.test(stage) ? 3 : /listen/i.test(t) ? 2 : 1;
+    const n = /chord|section|ready/i.test(t) ? 7 : /count|done/i.test(stage) ? 6 : /beats/i.test(stage) ? 5 : /learning/i.test(title) ? 3 : /listen/i.test(t) ? 4 : /review|fixing/i.test(title) ? 2 : 1;
     $('busy').dataset.step = n;
     [...$('busySteps').children].forEach((li, i) => { li.className = i + 1 < n ? 'done' : i + 1 === n ? 'now' : ''; });
   }
@@ -641,6 +653,15 @@
     if (hideIn) txCard.t = setTimeout(() => { c.hidden = true; }, hideIn);
   }
   $('txCardClose').onclick = () => { $('txCard').hidden = true; };
+  /** What "Reviewing and fixing audio" did to the open song, in the header. */
+  function showFixed() {
+    const fx = S.song && S.song.fixed, c = $('chipFixed');
+    if (!fx) { c.hidden = true; return; }
+    const big = fx.flipped || fx.filled || fx.bad || fx.dc || fx.bassCentred;
+    c.hidden = false; c.classList.toggle('warn', !!fx.clipped);
+    c.textContent = big ? 'Audio fixed' : fx.clipped ? 'Audio levelled · clipped' : 'Audio levelled';
+    c.title = 'Reviewed and fixed as it opened: ' + fx.notes.join('; ') + '. The saved song has these fixes.';
+  }
   function learnChip(text) { const c = $('chipLearn'); c.hidden = !text; c.textContent = text || ''; }
   /** Downloads the model if it isn't here yet (start-up, or the panel's button). Resolves true when it's ready. */
   function getModel() {
@@ -689,12 +710,17 @@
     $('txGo').onclick = () => st.installed ? transcribe(false) : getModel().then(ok => ok && transcribe(false));
     if ($('txRemove')) $('txRemove').onclick = async () => { const r = await api.txRemove(); if (r.error) txBox(`<div class="tx-row"><b>Couldn't remove it:</b> ${esc(r.error)}</div>`); else { txGet = null; txOffer(); } };
   }
-  async function transcribe(auto) {
+  /** Learn the song: its words written down from the singing. busy(text, fraction) shows it on the opening card.
+   *  Resolves when it has finished (or stopped). */
+  async function transcribe(auto, busy) {
     const song = S.song; if (!song || txJob) return;
     const st = await api.txState();
     if (!st.installed) { txOffer(); return; }
-    txJob = { song };
-    const say = (html, chip) => {
+    let finished; const done = new Promise(r => { finished = r; });
+    txJob = { song, finished };
+    $('busySkip').onclick = () => txEnd('Learning was skipped. Press Learn the song to learn it now.');
+    const say = (html, chip, f) => {
+      if (busy) busy(html.replace(/<[^>]+>/g, '').replace(/^Learning the song…\s*/, ''), f || 0);
       learnChip(chip);
       txBox(`<div class="tx-row"><div class="tx-text">${html}</div><button class="btn small" id="txStop">Stop</button></div>`); $('txStop').onclick = () => txEnd('Stopped. Press Learn the song to start again.');
     };
@@ -704,14 +730,14 @@
     const off = new OfflineAudioContext(1, n, 16000), node = off.createBufferSource();
     node.buffer = src; node.connect(off.destination); node.start();
     const audio = (await off.startRendering()).getChannelData(0);
-    if (S.song !== song || !txJob) return;
+    if (S.song !== song || !txJob) { finished(); return done; }
     const total = Transcribe.chunkCount(src.duration);
     const w = txJob.worker = new Worker(st.fakeWorker || 'js/whisper-worker.mjs', { type: 'module' });
     const big = new Map();
     w.onmessage = ({ data: m }) => {
       if (S.song !== song) { txEnd(); return; }
-      if (m.type === 'load') { big.set(m.file, m.progress); const v = [...big.values()], p = Math.round(v.reduce((a, x) => a + x, 0) / v.length); say(`<b>Learning the song…</b> loading the model ${p}%`, `Learning the song… ${p}%`); }
-      else if (m.type === 'listen') say(`<b>Learning the song…</b> listening, part ${Math.min(m.done + 1, m.total)} of ${m.total}<progress max="${m.total}" value="${m.done}"></progress>`, `Learning the song… ${Math.round(m.done / m.total * 100)}%`);
+      if (m.type === 'load') { big.set(m.file, m.progress); const v = [...big.values()], p = Math.round(v.reduce((a, x) => a + x, 0) / v.length); say(`<b>Learning the song…</b> loading the model ${p}%`, `Learning the song… ${p}%`, p / 100 * 0.15); }
+      else if (m.type === 'listen') say(`<b>Learning the song…</b> listening to the singing, part ${Math.min(m.done + 1, m.total)} of ${m.total}<progress max="${m.total}" value="${m.done}"></progress>`, `Learning the song… ${Math.round(m.done / m.total * 100)}%`, 0.15 + 0.85 * m.done / m.total);
       else if (m.type === 'error') txEnd(`<b>Learning the song stopped:</b> ${esc(m.error)}`);
       else if (m.type === 'done') {
         const lines = Transcribe.lines(m.chunks, src.duration);
@@ -725,10 +751,11 @@
     };
     w.onerror = e => txEnd(`<b>The model couldn't start:</b> ${esc(e.message || 'unknown error')}`);
     w.postMessage({ type: 'run', model: st.model, device: st.device, dtype: st.dtype, external: st.external, audio, seconds: src.duration, chunks: total }, [audio.buffer]);
+    return done;
   }
   function txEnd(msg) {
     if (txJob && txJob.worker) txJob.worker.terminate();
-    txJob = null; learnChip('');
+    const fin = txJob && txJob.finished; txJob = null; learnChip(''); if (fin) fin();
     if (msg) { txBox(`<div class="tx-row"><div>${msg}</div><button class="btn small" id="txBack">OK</button></div>`); $('txBack').onclick = txOffer; }
     else txOffer();
   }

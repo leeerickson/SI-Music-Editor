@@ -338,3 +338,8 @@ input[type=range]{accent-color:var(--accent)}
 .model-card progress[hidden]{display:none}
 .chip.learn{border-color:#19A7BC; color:#BFF3FA; background:linear-gradient(90deg,rgba(25,167,188,.22),rgba(143,137,255,.14)); animation:learn-pulse 1.6s ease-in-out infinite}
 @keyframes learn-pulse{50%{box-shadow:0 0 0 3px rgba(25,167,188,.18)}}
+.chip.fixed{border-color:rgba(111,213,142,.5); color:#CFF5DA}
+.chip.fixed.warn{border-color:rgba(245,184,61,.6); color:#FBE3B0}
+.busy[data-step="7"] .busy-card{--step:var(--tape-1)}
+.busy-skip{margin:8px auto 0}
+main:has(#busy:not([hidden])) #empty{visibility:hidden}

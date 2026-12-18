@@ -51,6 +51,7 @@
     <span class="chip mono" id="chipBpm"></span>
     <span class="chip" id="chipMeter"></span>
     <span class="chip" id="chipKey" title="The song's main key"></span>
+    <span class="chip fixed" id="chipFixed" hidden></span>
     <span class="chip learn" id="chipLearn" hidden title="The app is listening to the singing to write down the lyrics, which then find the song and its sections"></span>
   </div>
   <button class="btn primary" id="btnOpen" title="Open a song or a saved project. You can also drop a file on the window (Ctrl O)"><svg><use href="#i-folder-open"/></svg>Open song</button>
@@ -91,7 +92,8 @@
       <div class="busy-title" id="busyTitle">Mapping the beats</div>
       <div class="bar"><div class="bar-fill" id="busyFill"></div></div>
       <div class="muted" id="busyStage">Listening to the song</div>
-      <ol class="busy-steps" id="busySteps"><li>Open</li><li>Listen</li><li>Beats</li><li>Counts</li><li>Chords and sections</li></ol>
+      <button class="btn small busy-skip" id="busySkip" hidden title="Open the song now and learn its words later (Song and lyrics tab)">Skip learning for now</button>
+      <ol class="busy-steps" id="busySteps"><li>Open</li><li>Review and fix</li><li>Learn the song</li><li>Listen</li><li>Beats</li><li>Counts</li><li>Chords and sections</li></ol>
     </div>
   </section>
 
@@ -264,6 +266,7 @@
 <script src="vendor/signalsmith/SignalsmithStretch.js"></script>
 <script src="js/counts.js"></script>
 <script src="js/edit.js"></script>
+<script src="js/audiofix.js"></script>
 <script src="js/keys.js"></script>
 <script src="js/sections.js"></script>
 <script src="js/theory.js"></script>
