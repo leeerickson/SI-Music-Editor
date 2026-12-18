@@ -97,6 +97,16 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(t1 > t0 + 0.5, `the playhead moved: ${t0} -> ${t1}`);
     assert.strictEqual(await w.evaluate(() => window.SME.sel), null, 'dragging the playhead selects nothing');
   });
+  await t('the loupe sits over the playhead while paused, and hides while playing', async () => {
+    const at = tt => w.evaluate(tt => { const S = window.SME; S.view.start = 0; S.seek(tt); return { l: S.loupe, W: document.getElementById('cv').getBoundingClientRect().width }; }, tt);
+    const m = await at(await w.evaluate(() => window.SME.spanSec() / 2));
+    assert(m.l && Math.abs(m.l.x + m.l.w / 2 - m.l.playX) < 1, 'centred on the playhead: ' + JSON.stringify(m)); await shot(w, '04c-loupe');
+    const s = await at(0); assert(s.l && s.l.x >= 0 && s.l.playX >= s.l.x, 'inside the view at the start: ' + JSON.stringify(s));
+    await w.evaluate(() => window.SME.play(2)); await w.waitForTimeout(400);
+    assert.strictEqual(await w.evaluate(() => window.SME.loupe), null, 'hidden while playing'); await shot(w, '04d-loupe-playing');
+    await w.evaluate(() => window.SME.stop()); await w.waitForTimeout(200);
+    assert(await w.evaluate(() => window.SME.loupe), 'back when paused');
+  });
   await t('plays, with the count-along click', async () => {
     await w.check('#chkClick', { force: true });
     await w.evaluate(() => window.SME.play(4.3));

@@ -1389,7 +1389,7 @@
   }
   function viewClamp() { const sp = span(); S.view.start = Math.max(0, Math.min(S.view.start, S.song.duration - sp)); }
   let raf = 0;
-  function loop() { cancelAnimationFrame(raf); const tick = () => { if (!playing) return; follow(); draw(); raf = requestAnimationFrame(tick); }; raf = requestAnimationFrame(tick); }
+  function loop() { cancelAnimationFrame(raf); const tick = () => { if (!playing) { draw(); return; } follow(); draw(); raf = requestAnimationFrame(tick); }; raf = requestAnimationFrame(tick); }
   function follow() { const t = now(), sp = span(); if (t > S.view.start + sp * 0.86 || t < S.view.start) S.view.start = t - sp * 0.12; viewClamp(); }
 
   function draw() {
@@ -1557,26 +1557,27 @@
       g.beginPath(); g.moveTo(xp - 6 * d, band + 6 * d); g.lineTo(xp + 6 * d, band + 6 * d); g.lineTo(xp, band + 12 * d); g.fill();
     }
     sparkles(g, d, xp, W, waveTop, waveH, tp);
-    if (xp >= 0 && xp <= W) loupe(g, d, xp, W, waveTop, tp);
+    S.loupe = null;
+    if (!playing && xp >= 0 && xp <= W) loupe(g, d, xp, W, waveTop, tp);   // only while paused or stopped
     g.setTransform(1, 0, 0, 1, 0, 0);
   }
-  /** The loupe at the playhead: about half a second of the music around it, close up, with the beats, for exact edits. */
+  /** The loupe over the playhead while paused: about half a second of the music around it, close up, with the beats, for
+      exact edits. Its middle line is the playhead; at the ends of the view the box stays inside and the line moves off the middle. */
   function loupe(g, d, xp, W, top, t) {
     const ch = S.song.rendered; if (!ch) return;
     const lw = 190 * d, lh = 80 * d, half = 0.3, sr = S.song.buffer.sampleRate;
-    const right = xp + 12 * d + lw < W, lx = right ? xp + 12 * d : xp - 12 * d - lw, ly = top + 6 * d;
+    const lx = Math.max(0, Math.min(W - lw, xp - lw / 2)), ly = top + 6 * d;
+    S.loupe = { x: lx / d, w: lw / d, playX: xp / d };
     g.save();
     g.fillStyle = 'rgba(10,13,20,.9)'; g.strokeStyle = scrub ? '#F5D76E' : 'rgba(169,164,255,.7)'; g.lineWidth = 1.2 * d;
     g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 12 * d;
     g.beginPath(); g.roundRect(lx, ly, lw, lh, 8 * d); g.fill(); g.shadowBlur = 0; g.stroke();
-    // a little arm from the loupe to the playhead
-    g.beginPath(); g.moveTo(right ? lx : lx + lw, ly + lh / 2); g.lineTo(xp, ly + lh / 2); g.stroke();
     g.beginPath(); g.roundRect(lx, ly, lw, lh, 8 * d); g.clip();
     const n = ch[0].length, mid = ly + lh / 2 + 5 * d, amp = lh / 2 - 9 * d, cols = Math.round(lw / d / 1.5);
-    const tA = t - half, per = 2 * half * sr / cols, cw = lw / cols;
+    const tA = t - (xp - lx) / lw * 2 * half, per = 2 * half * sr / cols, cw = lw / cols;
     // beats in view
     const B = S.map.beats; let bi = Math.max(0, Counts.nearestBeat(S.map, tA) - 1);
-    for (; bi < B.length && B[bi] < t + half; bi++) { if (B[bi] < tA) continue; const bx = lx + (B[bi] - tA) / (2 * half) * lw, one = S.lay.count[bi] === 1;
+    for (; bi < B.length && B[bi] < tA + 2 * half; bi++) { if (B[bi] < tA) continue; const bx = lx + (B[bi] - tA) / (2 * half) * lw, one = S.lay.count[bi] === 1;
       g.fillStyle = one ? TAPES[(((S.lay.phrase[bi] % 6) + 6) % 6)] : 'rgba(255,255,255,.22)'; g.fillRect(bx - (one ? d : d / 2), ly + 13 * d, one ? 2 * d : d, lh - 13 * d);
       g.font = `700 ${9 * d}px Inter, sans-serif`; g.textAlign = 'left'; g.fillText(String(S.lay.count[bi]), bx + 2.5 * d, ly + 21 * d); }
     const LO = new Float32Array(cols), HI = new Float32Array(cols); let pk = 1e-4;
@@ -1588,10 +1589,10 @@
     const zoomY = Math.min(8, 0.95 / pk);   // the loupe fills its height, so quiet detail shows too
     for (let c = 0; c < cols; c++) {
       const lo = LO[c] * zoomY, hi = HI[c] * zoomY;
-      g.fillStyle = c * cw + lx < xp - (right ? 0 : 0) && tA + (c + 0.5) * per / sr < t ? '#A9A4FF' : '#5d6785';
+      g.fillStyle = tA + (c + 0.5) * per / sr < t ? '#A9A4FF' : '#5d6785';
       g.fillRect(lx + c * cw, mid - hi * amp, Math.max(d, cw - 0.4 * d), Math.max(d, (hi - lo) * amp));
     }
-    g.fillStyle = '#fff'; g.fillRect(lx + lw / 2 - d / 2, ly, d, lh);
+    g.fillStyle = '#fff'; g.fillRect(xp - d, ly, 2 * d, lh);
     g.fillStyle = 'rgba(233,236,245,.85)'; g.font = `600 ${9.5 * d}px "JetBrains Mono", monospace`; g.textAlign = 'left';
     g.fillText(fmt(t, 2), lx + 7 * d, ly + 11 * d);
     g.textAlign = 'right'; g.fillStyle = 'rgba(151,160,184,.9)'; g.fillText(`${Math.max(2, Math.round(span() / (2 * half)))}× closer`, lx + lw - 7 * d, ly + 11 * d);
@@ -1866,5 +1867,5 @@
   window.addEventListener('resize', draw);
   S.findSong = findSong; S.findLinks = findLinks; S.showFound = showFound;
   S.sec = sec; S.makeFit = makeFit; S.useFit = useFit; S.secRuns = secRuns; S.fitOptions = () => fitOptions;
-  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.saveMp3 = saveMp3; S.saveDance = saveDance; S.saveProject = saveProject; S.showTab = showTab; S.findLyrics = findLyrics; S.transcribe = transcribe; S.txOffer = txOffer; S.getModel = getModel; S.learnSong = learnSong; S.fxReady = () => fxReady; S.fxApply = fxApply; S.stretchRender = async () => Effects.stretchOffline(S.song.rendered, S.song.src.sampleRate, rate(), STRETCH); S.setSpeed = setSpeed; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.spanSec = () => span(); S.busyWords = busyWords; S.sendWorkbook = sendWorkbook; S.sendMail = sendMail; S.busyFact = busyFact; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now; S.isPlaying = () => playing; S.audioState = () => ctx ? ctx.state + ' ' + ctx.currentTime.toFixed(2) : 'none';
+  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.saveMp3 = saveMp3; S.saveDance = saveDance; S.saveProject = saveProject; S.showTab = showTab; S.findLyrics = findLyrics; S.transcribe = transcribe; S.txOffer = txOffer; S.getModel = getModel; S.learnSong = learnSong; S.fxReady = () => fxReady; S.fxApply = fxApply; S.stretchRender = async () => Effects.stretchOffline(S.song.rendered, S.song.src.sampleRate, rate(), STRETCH); S.setSpeed = setSpeed; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.spanSec = () => span(); S.busyWords = busyWords; S.sendWorkbook = sendWorkbook; S.sendMail = sendMail; S.busyFact = busyFact; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now; S.seek = seek; S.isPlaying = () => playing; S.audioState = () => ctx ? ctx.state + ' ' + ctx.currentTime.toFixed(2) : 'none';
 })();
