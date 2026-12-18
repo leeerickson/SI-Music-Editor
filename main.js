@@ -4,6 +4,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, shell, utilityProcess, net, p
 const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const pkg = require('./package.json');
 const Links = require('./songlinks.js');
+const Tags = require('./tags.js');
 
 const AUDIO_EXT = ['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'aif', 'aiff', 'wma', 'webm'];
 const PROJECT_EXT = 'simusic';   // an SI Music Editor project: the song's place and everything done to it, never the music
@@ -160,7 +161,7 @@ ipcMain.handle('song:pick', async () => {
 ipcMain.handle('song:read', async (_e, file) => {
   const buf = await fs.promises.readFile(file);
   const hash = crypto.createHash('sha1').update(buf).digest('hex');
-  return { name: path.basename(file), path: file, hash, bytes: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
+  return { name: path.basename(file), path: file, hash, tags: Tags.read(buf), bytes: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
 });
 ipcMain.handle('cache:get', async (_e, hash) => {
   if (!/^[0-9a-f]{40}$/.test(hash)) return null;
@@ -221,35 +222,13 @@ ipcMain.handle('project:findSong', async (_e, wasPath, projectDir) => {
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 function settings() { try { return JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch (_) { return {}; } }
 function saveSettings(s) { fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2)); }
-// AcoustID application key: package.json "acoustid.client" (or SME_ACOUSTID_CLIENT for development)
 if (process.env.SME_FAKE_NET) Links.setFetch(require(process.env.SME_FAKE_NET));
 // Opens a web page in the teacher's browser (tests just note it).
 const openOut = url => { if (process.env.SME_FAKE_NET) (global.smeOpened = global.smeOpened || []).push(url); else shell.openExternal(url); };
-const acoustidClient = () => process.env.SME_ACOUSTID_CLIENT || (pkg.acoustid && pkg.acoustid.client) || '';
 const safe = fn => async (_e, ...a) => { try { return await fn(...a); } catch (e) { return { error: e.name === 'AbortError' ? 'No answer (are you online?)' : e.message } } };
-ipcMain.handle('id:state', () => ({ client: !!acoustidClient(), user: settings().acoustidUser || '', linked: !!settings().acoustidLinked }));
-ipcMain.handle('id:identify', safe(async (fp) => {
-  const client = acoustidClient(); if (!client) return { error: 'This build has no AcoustID key yet.' };
-  const r = await Links.identify({ ...fp, client, user: settings().acoustidUser || '' });
-  if (r.code === 21 || r.code === 4 || r.code === 6) return { ...r, needUser: true };
-  return r;
-}));
-ipcMain.handle('id:link', safe(async () => {
-  const client = acoustidClient(); if (!client) return { error: 'This build has no AcoustID key yet.' };
-  const r = await Links.requestLink({ client, device: `SI Music Editor on ${require('os').hostname()}`.slice(0, 100) });
-  if (r.error) return r;
-  const s = settings(); s.acoustidUser = r.user; s.acoustidLinked = false; saveSettings(s);
-  openOut(r.url);
-  return r;
-}));
-ipcMain.handle('id:linkStatus', safe(async () => {
-  const s = settings(); if (!s.acoustidUser) return { status: 'unknown' };
-  const r = await Links.linkStatus({ client: acoustidClient(), user: s.acoustidUser });
-  if (r.status === 'approved') { s.acoustidLinked = true; saveSettings(s); }
-  if (['declined', 'expired', 'revoked', 'unknown'].includes(r.status)) { delete s.acoustidUser; s.acoustidLinked = false; saveSettings(s); }
-  return r;
-}));
-ipcMain.handle('id:setUser', (_e, key) => { const s = settings(); key = String(key || '').trim(); if (key && !/^[A-Za-z0-9_-]{6,64}$/.test(key)) return { error: 'That doesn\'t look like an AcoustID key.' }; if (key) { s.acoustidUser = key; s.acoustidLinked = true; } else { delete s.acoustidUser; s.acoustidLinked = false; } saveSettings(s); return { ok: true }; });
+// Which song is this: from the words written down from the singing, its file name and tags (songlinks.js)
+ipcMain.handle('song:find', safe(q => Links.findByWords(q || {})));
+ipcMain.handle('song:hints', (_e, q) => Links.nameHints(q || {}));
 ipcMain.handle('links:find', safe(q => Links.whereToBuy(q || {})));
 ipcMain.handle('lyrics:find', safe(q => Links.lyrics(q || {})));
 ipcMain.handle('links:open', (_e, url) => { if (/^https:\/\//.test(String(url))) openOut(url); });
@@ -323,7 +302,7 @@ ipcMain.handle('update:page', () => update.found && openOut(update.found.page));
 const txDir = () => process.env.SME_TX_DIR || path.join(app.getPath('userData'), 'transcriber');
 const txVendor = path.join(__dirname, 'app', 'vendor', 'transformers');
 const tx = { busy: null };
-ipcMain.handle('tx:state', () => ({ ...Tx.state(txDir()), downloading: !!tx.busy,
+ipcMain.handle('tx:state', () => ({ ...Tx.state(txDir()), downloading: !!tx.busy, noAuto: !!process.env.SME_NO_AUTO_MODEL,
   fakeWorker: process.env.SME_FAKE_WHISPER ? require('url').pathToFileURL(process.env.SME_FAKE_WHISPER).href : null }));
 ipcMain.handle('tx:plan', safe(async (opts) => {
   const res = await webFetch(Tx.treeUrl(), { headers: { 'User-Agent': 'SI-Music-Editor' } });

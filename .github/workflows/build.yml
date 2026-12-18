@@ -9,27 +9,6 @@ on:
 permissions:
   contents: write
 jobs:
-  fingerprint:
-    # The app's own song fingerprint (app/js/chromaprint.js) must match Chromaprint's fpcalc exactly.
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: sudo apt-get update -q && sudo apt-get install -y -q libchromaprint-tools && fpcalc -version
-      - run: node test/chromaprint-test.js
-        env:
-          CHROMAPRINT_REQUIRED: 1
-      - name: The app's AcoustID key works (a lookup of a test song)
-        run: |
-          key=$(node -p "require('./package.json').acoustid.client")
-          [ -n "$key" ] || { echo "no AcoustID key in package.json"; exit 0; }
-          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/librosa/data.git ld && (cd ld && git sparse-checkout set audio)
-          eval "$(fpcalc -length 120 ld/audio/Kevin_MacLeod_-_Vibe_Ace.hq.ogg | sed 's/^/FP_/')"
-          r=$(curl -sS --data-urlencode "client=$key" --data-urlencode "duration=$FP_DURATION" --data-urlencode "fingerprint=$FP_FINGERPRINT" --data "meta=recordings&format=json" https://api.acoustid.org/v2/lookup)
-          echo "$r" | head -c 600; echo
-          echo "$r" | grep -q '"status": *"ok"' || { echo "::error title=AcoustID key::AcoustID refused the app key: $(echo "$r" | head -c 300)"; exit 1; }
   windows:
     runs-on: windows-latest
     steps:
@@ -188,7 +167,7 @@ jobs:
           path: dist/*.dmg
   release:
     if: github.ref == 'refs/heads/main'
-    needs: [fingerprint, windows, mac]
+    needs: [windows, mac]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

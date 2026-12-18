@@ -147,7 +147,7 @@
       // decode at the file's own sample rate, so a saved edit keeps it (playback resamples on the fly)
       const src = await decodeAt(f.bytes, Edit.sampleRateOf(new Uint8Array(f.bytes)));
       const srcCh = []; for (let c = 0; c < src.numberOfChannels; c++) srcCh.push(src.getChannelData(c));
-      S.song = { name: f.name, path: f.path, hash: f.hash, src, srcCh, buffer: src, duration: src.duration };
+      S.song = { name: f.name, path: f.path, hash: f.hash, tags: f.tags || {}, src, srcCh, buffer: src, duration: src.duration };
       S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); findInfo(''); S.fx = Effects.tidy(null); S.lyrics = null; S.lyrPlaced = []; S.speed = 1; S.secAuto = 0;
       if (proj && proj.song && proj.song.hash && proj.song.hash !== f.hash) alertNote(`${f.name} isn't quite the same recording the project was made with, so the counts and edits may not fit it.`);
       const cached = proj && proj.state ? { ...proj.state, version: CACHE_VERSION } : await api.cacheGet(f.hash);
@@ -161,8 +161,8 @@
         if (cached.lyrics) S.lyrics = cached.lyrics;
         if (cached.speed > 0) S.speed = cached.speed;
       }
-      // identify the song (AcoustID, then the stores and the lyrics) while the beats are mapped
-      if (!S.found) identifySong(true).catch(e => findInfo(`<b>Couldn't identify it:</b> ${esc(e.message || e)}`));
+      // find the song from its file (tags, name) while the beats are mapped; its words come once it's learned
+      S.findP = S.found ? null : findSong(true).catch(e => findInfo(`<b>Couldn't look it up:</b> ${esc(e.message || e)}`));
       if (!(cached && cached.version === CACHE_VERSION && cached.map)) await analyse();
       S.undo = []; S.redo = []; S.pick = -1; S.sel = null; playFrom = 0;
       S.opening = false;
@@ -175,6 +175,7 @@
       if (isFinite(ZOOMS[S.view.zoom])) zoomBefore = S.view.zoom;
       S.view.zoom = ZOOMS.length - 1; S.view.start = 0;
       showEditor(); showFound(); fxApply(false); showLyrics(); showSpeed(); showTab('counts');
+      learnSong();
     } catch (e) {
       S.opening = false;
       hideBusy(); alertNote(`Couldn't open ${file.split(/[\\/]/).pop()}: ${e.message}`);
@@ -476,46 +477,30 @@
   // ---------- find this song ----------
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const findInfo = html => { $('findInfo').innerHTML = html; };
-  let linkTimer = 0;
-  /** Identify the song from its fingerprint (AcoustID), then find where to buy it. */
-  async function identifySong(auto) {
+  /** Which song is this: from its tags when they name it, else from the words sung in it (once the song is learned)
+   *  and its file name, checked against LRCLIB's lyrics. Then where to buy it and its timed lyrics. */
+  async function findSong(auto) {
     if (!S.song) return;
-    const song = S.song, st = await api.idState();
-    if (!st.client) { if (!auto) findInfo('Song ID needs this build\'s AcoustID key, which isn\'t in yet. You can still paste a Spotify link or type the song name.'); return; }
-    findInfo(auto ? 'Identifying the song while the beats are mapped…' : 'Listening for a fingerprint…');
-    const fp = await fingerprintSong();
+    const song = S.song, tags = song.tags || {}, seconds = song.src.duration;
+    if (tags.title && tags.artist && !/^track\s*\d+$/i.test(tags.title)) {
+      findInfo('Looking it up from the name in the file…');
+      return findLinks({ artist: tags.artist, title: tags.title.replace(/^\d{1,3}\s*[-.]\s*/, ''), seconds });
+    }
+    const L = S.lyrics, words = L && L.transcribed && L.lines ? L.lines.map(l => l.text) : [];
+    const hints = await api.songHints({ name: song.name, tags });
     if (S.song !== song) return;
-    findInfo('Asking AcoustID…');
-    const r = await api.identify(fp);
+    if (!words.length && !hints.length) { if (!auto) findInfo('Nothing to go on yet: once the song is learned, its words find it. You can also type the artist and song name.'); return; }
+    findInfo(words.length ? 'Looking the song up from its words…' : 'Looking the song up from its file name…');
+    const r = await api.findSong({ lines: words, hints, seconds });
     if (S.song !== song) return;
-    // on its own the app never opens a web page: the teacher connects AcoustID with the Identify button
-    if (r.needUser) { if (auto) { findInfo('Song ID needs a free AcoustID sign-in, once per computer: press <b>Identify this song</b>.'); return; } return connectAcoustID(); }
-    if (r.error) { findInfo(`<b>Couldn't identify it:</b> ${esc(r.error)}`); return; }
-    if (!r.matches.length) { findInfo('<b>AcoustID doesn\'t know this recording.</b> Type the artist and song name instead (remixes and dance edits often aren\'t listed).'); return; }
-    await findLinks({ artist: r.matches[0].artist, title: r.matches[0].title, seconds: S.song.src.duration }, r.matches);
-  }
-  /** Chromaprint fingerprint of the song's first two minutes, at 11025 Hz mono like fpcalc. */
-  async function fingerprintSong() {
-    const sr = 11025, src = S.song.src, secs = Math.min(src.duration, 120), n = Math.floor(secs * sr);
-    const off = new OfflineAudioContext(1, n, sr), node = off.createBufferSource();
-    node.buffer = src; node.connect(off.destination); node.start();
-    const x = (await off.startRendering()).getChannelData(0);
-    return { fingerprint: Chromaprint.fingerprint(x), duration: src.duration };
-  }
-  async function connectAcoustID() {
-    findInfo('Song ID needs a free AcoustID sign-in, once per computer. Opening acoustid.org…');
-    const r = await api.idLink();
-    if (r.error) { findInfo(`<b>Couldn't reach AcoustID:</b> ${esc(r.error)}`); return; }
-    findInfo(`In the page that opened, sign in and approve <b>SI Music Editor</b> (the code is <code>${esc(r.code)}</code>). Waiting for you…`);
-    clearInterval(linkTimer);
-    // expires may come as seconds from now, a Unix time or a date; give the teacher at least 5 minutes
-    const e = r.expires, n = +e, at = !e ? NaN : isFinite(n) ? (n < 1e6 ? Date.now() + n * 1000 : n < 1e11 ? n * 1000 : n) : Date.parse(e);
-    const until = Math.max(Date.now() + 5 * 60000, isFinite(at) ? at : Date.now() + 15 * 60000);
-    linkTimer = setInterval(async () => {
-      const s = await api.idLinkStatus();
-      if (s.status === 'approved') { clearInterval(linkTimer); findInfo('Connected to AcoustID.'); identifySong(); }
-      else if (s.status !== 'pending' || Date.now() > until) { clearInterval(linkTimer); findInfo(`AcoustID wasn't connected (${esc(s.status)}). Press Identify to try again.`); }
-    }, 3000);
+    if (r.error) { findInfo(`<b>Couldn't look it up:</b> ${esc(r.error)}`); return; }
+    if (r.none) {
+      findInfo(words.length ? '<b>The words didn\'t match a song we could find.</b> Type the artist and song name to look it up (dance edits and covers are often missing).'
+        : auto ? 'Not found from the file name; the song\'s words will be tried once it is learned.' : 'Not found from the file name. Type the artist and song name to look it up.');
+      return;
+    }
+    S.foundBy = r.how;
+    await findLinks({ artist: r.artist, title: r.title, seconds });
   }
   async function findLinks(q, matches) {
     findInfo('Looking for it in the stores…');
@@ -523,8 +508,8 @@
     if (S.song !== song) return;
     if (r.error) { findInfo(`<b>Couldn't look it up:</b> ${esc(r.error)}`); return; }
     S.found = { ...r, matches: (matches || []).slice(0, 4) }; save();
-    findInfo(''); showFound();
-    if (r.title) findLyrics({ artist: r.artist, title: r.title, seconds: S.song.src.duration });
+    findInfo(S.foundBy === 'words' ? 'Found from the words sung in it.' : ''); S.foundBy = null; showFound();
+    if (r.title) await findLyrics({ artist: r.artist, title: r.title, seconds: S.song.src.duration });
   }
   function findTyped() {
     const v = $('findQ').value.trim(); if (!v) return;
@@ -615,7 +600,7 @@
     txOffer();
     if (!L) {
       $('lyrSrc').textContent = ''; $('lyrShiftInfo').textContent = ''; $('lyrEarlier').hidden = $('lyrLater').hidden = true; $('lyrList').innerHTML = '';
-      $('lyrInfo').textContent = 'No lyrics yet. When the song is identified (Find the song, above), its timed lyrics are looked up online.';
+      $('lyrInfo').textContent = 'No lyrics yet. Once the song is learned or found, its words show here and on the counts.';
       return;
     }
     const shift = L.shift || 0;
@@ -623,6 +608,7 @@
     $('lyrShiftInfo').textContent = shift ? `moved ${shift > 0 ? 'later' : 'earlier'} by ${Math.abs(shift).toFixed(1)} s` : '';
     const timed = L.lines && L.lines.length;
     $('lyrEarlier').hidden = $('lyrLater').hidden = !timed;
+    if (L.none && L.learned) { $('lyrInfo').textContent = 'No singing was heard in this song.'; $('lyrList').innerHTML = ''; return; }
     if (L.none) { $('lyrInfo').innerHTML = `<b>No lyrics found</b>${L.title ? ` for “${esc(L.title)}”` : ''} in LRCLIB.`; $('lyrList').innerHTML = ''; return; }
     if (L.instrumental) { $('lyrInfo').textContent = 'LRCLIB lists this song as instrumental.'; $('lyrList').innerHTML = ''; return; }
     if (!timed) { $('lyrInfo').textContent = 'These lyrics aren\'t timed, so they can\'t be placed on the counts.'; $('lyrList').innerHTML = `<div class="lyr-plain">${esc(L.plain)}</div>`; return; }
@@ -635,62 +621,84 @@
     $('lyrList').innerHTML = S.lyrPlaced.map((p, i) => p.text ? `<button class="lyr-line" data-i="${i}"><span class="at">${p.eight ? `Eight ${p.eight} · ${p.count}` : Lyrics.fmt(p.t)}</span><span>${esc(p.text)}</span></button>` : '').join('');
     lyrNow = -1;
   }
-  // ---------- the "Large" transcriber: the words written down from the singing, on this computer ----------
-  // Offered when the song isn't identified or has no timed lyrics online. It's a big download (Whisper large-v3-turbo),
-  // so it is fetched only when the teacher says so; then it runs in a worker (graphics card if it can, else the CPU).
-  let txJob = null;
+  // ---------- the transcriber: the song is learned (its words written down from the singing, on this computer) ----------
+  // The model (Whisper large-v3-turbo) downloads at start-up ("Updating the model"), once. Every new song without timed
+  // lyrics is then learned as it opens; the words find the song, its timed lyrics and its sections.
+  let txJob = null, txGet = null;
   const gb = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`;
-  const needsWords = () => { const L = S.lyrics; return !L || L.none || L.instrumental || !(L.lines && L.lines.length) || L.transcribed; };
+  const needsWords = () => { const L = S.lyrics; return !L || L.none || !(L.lines && L.lines.length) || L.transcribed; };
   async function gpuF16() {
     try { const a = navigator.gpu && await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); return !!(a && a.features.has('shader-f16')); }
     catch (_) { return false; }
   }
   function txBox(html) { const b = $('lyrTx'); b.hidden = !html; b.innerHTML = html || ''; }
+  function txCard(html, { bar = null, acts = '', hideIn = 0 } = {}) {
+    const c = $('txCard'); clearTimeout(txCard.t);
+    if (!html) { c.hidden = true; return; }
+    $('txCardText').innerHTML = html; $('txCardActs').innerHTML = acts;
+    $('txCardBar').hidden = bar == null; if (bar != null) $('txCardBar').value = bar;
+    c.hidden = false;
+    if (hideIn) txCard.t = setTimeout(() => { c.hidden = true; }, hideIn);
+  }
+  $('txCardClose').onclick = () => { $('txCard').hidden = true; };
+  function learnChip(text) { const c = $('chipLearn'); c.hidden = !text; c.textContent = text || ''; }
+  /** Downloads the model if it isn't here yet (start-up, or the panel's button). Resolves true when it's ready. */
+  function getModel() {
+    if (txGet) return txGet;
+    txGet = (async () => {
+      let st = await api.txState();
+      if (st.installed) return true;
+      txCard('<b>Updating the model…</b> Getting ready to download the song-learning model.', { bar: 0 });
+      const f16 = await gpuF16();
+      const off = api.onTxProgress(pr => { const f = pr.total ? pr.got / pr.total : 0; txCard(`<b>Updating the model…</b> ${Math.floor(f * 100)}% of ${gb(pr.total)}. It learns each song's words, once, on this computer.`, { bar: f }); if (!$('lyrTx').hidden && $('txPct')) $('txPct').textContent = `${Math.floor(f * 100)}%`; });
+      const r = await api.txInstall({ f16 });
+      off();
+      if (r.error) {
+        txCard(r.cancelled ? 'Model download stopped. It goes on from there next time.' : `<b>Couldn't update the model:</b> ${esc(r.error)}`, { acts: '<button class="btn small" id="txRetry">Try again</button>' });
+        if ($('txRetry')) $('txRetry').onclick = () => { txGet = null; getModel().then(ok => ok && learnSong()); };
+        return false;
+      }
+      txCard('<b>The model is ready.</b> New songs are learned as they open.', { hideIn: 5000 });
+      return true;
+    })();
+    txGet.then(ok => { if (!ok) txGet = null; txOffer(); });
+    return txGet;
+  }
+  /** Learn the open song if it has no timed lyrics yet (after the file name had its chance to find them). */
+  async function learnSong() {
+    const song = S.song; if (!song || txJob) return;
+    if (S.findP) { try { await S.findP; } catch (_) {} }
+    if (S.song !== song || !needsWords() || (S.lyrics && (S.lyrics.transcribed || S.lyrics.learned))) return;
+    const st = await api.txState();
+    if (!st.installed) { if (st.downloading || txGet) { learnChip('Learning the song once the model is in'); (txGet || getModel()).then(ok => { learnChip(''); if (ok && S.song === song) learnSong(); }); } return; }
+    transcribe(true);
+  }
   async function txOffer() {
     if (txJob) return;
     if (!S.song || !needsWords()) { txBox(''); return; }
     const song = S.song, st = await api.txState();
     if (S.song !== song || txJob) return;
-    if (st.downloading) { txBox('<div class="tx-row"><div>The transcriber is downloading…</div></div>'); return; }
+    if (st.downloading || txGet && !st.installed) { txBox('<div class="tx-row"><div class="tx-text"><b>Updating the model…</b> <span id="txPct"></span><div class="muted">This song is learned as soon as it\'s in.</div></div></div>'); return; }
     const again = S.lyrics && S.lyrics.transcribed;
-    txBox(`<div class="tx-row"><div class="tx-text"><b>${again ? 'Write the words down again' : 'Write the words down from the singing'}</b>
+    txBox(`<div class="tx-row"><div class="tx-text"><b>${again ? 'Learn the song again' : 'Learn the song'}</b>
       <div class="muted">${st.installed
-        ? `The Large transcriber listens to the song on this computer and puts each sung line on its count.`
-        : `Uses the Large transcriber (a one-time download). It runs on this computer: the song never leaves it.`}</div></div>
-      <button class="btn ${again ? '' : 'primary '}small" id="txGo" title="${st.installed ? 'Listen to the singing and write the lyrics on the counts' : 'Download the Large transcriber, then write the lyrics'}">${!st.installed ? 'Get the transcriber…' : again ? 'Write again' : 'Write the lyrics'}</button>
-      ${st.installed ? `<button class="linkbtn" id="txRemove" title="Delete the transcriber from this computer (you can download it again any time)">Remove it (${gb(st.total || 0)})</button>` : ''}</div>`);
-    $('txGo').onclick = () => st.installed ? transcribe() : txAsk();
-    if ($('txRemove')) $('txRemove').onclick = async () => { const r = await api.txRemove(); if (r.error) txBox(`<div class="tx-row"><b>Couldn't remove it:</b> ${esc(r.error)}</div>`); else txOffer(); };
+        ? 'Listens to the singing on this computer and writes each line on its count; the words then find the song and its sections.'
+        : 'Needs the song-learning model (a one-time download). It runs on this computer: the song never leaves it.'}</div></div>
+      <button class="btn ${again ? '' : 'primary '}small" id="txGo" title="${st.installed ? 'Listen to the singing and write the lyrics on the counts' : 'Download the model, then learn the song'}">${!st.installed ? 'Get the model…' : again ? 'Learn again' : 'Learn the song'}</button>
+      ${st.installed ? `<button class="linkbtn" id="txRemove" title="Delete the model from this computer (it downloads again the next time the app starts)">Remove the model (${gb(st.total || 0)})</button>` : ''}</div>`);
+    $('txGo').onclick = () => st.installed ? transcribe(false) : getModel().then(ok => ok && transcribe(false));
+    if ($('txRemove')) $('txRemove').onclick = async () => { const r = await api.txRemove(); if (r.error) txBox(`<div class="tx-row"><b>Couldn't remove it:</b> ${esc(r.error)}</div>`); else { txGet = null; txOffer(); } };
   }
-  async function txAsk() {
-    txBox('<div class="tx-row">Asking Hugging Face how big the transcriber is…</div>');
-    const f16 = await gpuF16(), p = await api.txPlan({ f16 });
-    if (p.error) { txBox(`<div class="tx-row"><div><b>Couldn't reach the transcriber's download:</b> ${esc(p.error)}</div><button class="btn small" id="txBack">OK</button></div>`); $('txBack').onclick = txOffer; return; }
-    txBox(`<div class="tx-ask"><b>Download the Large transcriber? (${gb(p.total)})</b>
-      <p>It is OpenAI's Whisper large-v3-turbo, a speech-to-text model, from Hugging Face. It is downloaded once and kept on this
-      computer, and it runs here: the song is never sent anywhere. ${f16 ? 'Your graphics card will run it, so a song takes about a minute.' : 'This computer will run it on the processor, which can take several minutes a song.'}
-      Sung words are harder than speech, so check what it writes.</p>
-      <div class="tx-acts"><button class="btn primary small" id="txYes">Download (${gb(p.total)})</button><button class="btn small" id="txNo">Not now</button></div></div>`);
-    $('txNo').onclick = txOffer;
-    $('txYes').onclick = () => txDownload(f16);
-  }
-  async function txDownload(f16) {
-    txJob = { download: true };
-    txBox(`<div class="tx-row"><div class="tx-text"><b>Downloading the Large transcriber…</b> <span id="txPct">0%</span><progress id="txBar" max="1" value="0"></progress></div><button class="btn small" id="txStop">Stop</button></div>`);
-    $('txStop').onclick = () => api.txCancel();
-    const off = api.onTxProgress(pr => { if ($('txBar')) { const f = pr.total ? pr.got / pr.total : 0; $('txBar').value = f; $('txPct').textContent = `${Math.floor(f * 100)}% of ${gb(pr.total)}`; } });
-    const r = await api.txInstall({ f16 });
-    off(); txJob = null;
-    if (r.error) { txBox(`<div class="tx-row"><div>${r.cancelled ? 'Download stopped. What came down is kept, so the next try goes on from there.' : `<b>The download didn't finish:</b> ${esc(r.error)}`}</div><button class="btn small" id="txBack">OK</button></div>`); $('txBack').onclick = txOffer; return; }
-    transcribe();
-  }
-  async function transcribe() {
+  async function transcribe(auto) {
     const song = S.song; if (!song || txJob) return;
     const st = await api.txState();
     if (!st.installed) { txOffer(); return; }
     txJob = { song };
-    const say = (html, stop = true) => { txBox(`<div class="tx-row"><div class="tx-text">${html}</div>${stop ? '<button class="btn small" id="txStop">Stop</button>' : ''}</div>`); if (stop) $('txStop').onclick = () => txEnd('Stopped.'); };
-    say('<b>Getting the song ready for the transcriber…</b>');
+    const say = (html, chip) => {
+      learnChip(chip);
+      txBox(`<div class="tx-row"><div class="tx-text">${html}</div><button class="btn small" id="txStop">Stop</button></div>`); $('txStop').onclick = () => txEnd('Stopped. Press Learn the song to start again.');
+    };
+    say('<b>Learning the song…</b> getting it ready', 'Learning the song…');
     // Whisper listens to 16 kHz mono: the whole original song (lyrics are kept in the song's own time and follow the edits)
     const src = song.src, n = Math.ceil(src.duration * 16000);
     const off = new OfflineAudioContext(1, n, 16000), node = off.createBufferSource();
@@ -702,23 +710,25 @@
     const big = new Map();
     w.onmessage = ({ data: m }) => {
       if (S.song !== song) { txEnd(); return; }
-      if (m.type === 'load') { big.set(m.file, m.progress); const v = [...big.values()]; say(`<b>Loading the transcriber…</b> ${Math.round(v.reduce((a, x) => a + x, 0) / v.length)}%`); }
-      else if (m.type === 'listen') say(`<b>Listening to the singing…</b> part ${Math.min(m.done + 1, m.total)} of ${m.total}<progress max="${m.total}" value="${m.done}"></progress>`);
-      else if (m.type === 'error') txEnd(`<b>The transcriber stopped:</b> ${esc(m.error)}`);
+      if (m.type === 'load') { big.set(m.file, m.progress); const v = [...big.values()], p = Math.round(v.reduce((a, x) => a + x, 0) / v.length); say(`<b>Learning the song…</b> loading the model ${p}%`, `Learning the song… ${p}%`); }
+      else if (m.type === 'listen') say(`<b>Learning the song…</b> listening, part ${Math.min(m.done + 1, m.total)} of ${m.total}<progress max="${m.total}" value="${m.done}"></progress>`, `Learning the song… ${Math.round(m.done / m.total * 100)}%`);
+      else if (m.type === 'error') txEnd(`<b>Learning the song stopped:</b> ${esc(m.error)}`);
       else if (m.type === 'done') {
         const lines = Transcribe.lines(m.chunks, src.duration);
-        txEnd(lines.length ? '' : 'The transcriber heard no singing it could write down.');
-        if (!lines.length) return;
+        txEnd(lines.length ? '' : 'No singing was heard in this song, so its sections come from the music alone.');
+        if (!lines.length) { if (!S.lyrics) { S.lyrics = { none: true, title: '', learned: true }; save(); showLyrics(); } return; }
         const f = S.found || {};
         useLyrics({ transcribed: true, artist: f.artist || '', title: f.title || '', lines, shift: 0, duration: src.duration, model: st.model });
+        // the words find the song (and its timed lyrics, which then take their place)
+        if (!S.found) findSong(auto);
       }
     };
-    w.onerror = e => txEnd(`<b>The transcriber couldn't start:</b> ${esc(e.message || 'unknown error')}`);
+    w.onerror = e => txEnd(`<b>The model couldn't start:</b> ${esc(e.message || 'unknown error')}`);
     w.postMessage({ type: 'run', model: st.model, device: st.device, dtype: st.dtype, external: st.external, audio, seconds: src.duration, chunks: total }, [audio.buffer]);
   }
   function txEnd(msg) {
     if (txJob && txJob.worker) txJob.worker.terminate();
-    txJob = null;
+    txJob = null; learnChip('');
     if (msg) { txBox(`<div class="tx-row"><div>${msg}</div><button class="btn small" id="txBack">OK</button></div>`); $('txBack').onclick = txOffer; }
     else txOffer();
   }
@@ -1345,7 +1355,7 @@
   $('btnExport').onclick = exportCounts;
   $('edCut').onclick = edits.cut; $('edMove').onclick = edits.move; $('edRepeat').onclick = edits.repeat; $('edFade').onclick = edits.fade;
   $('edOriginal').onclick = edits.original;
-  $('findId').onclick = () => identifySong(false); $('findGo').onclick = findTyped; $('findQ').onkeydown = e => { if (e.key === 'Enter') findTyped(); };
+  $('findId').onclick = () => findSong(false); $('findGo').onclick = findTyped; $('findQ').onkeydown = e => { if (e.key === 'Enter') findTyped(); };
   $('fitGo').onclick = makeFit; $('fitTime').onkeydown = e => { if (e.key === 'Enter') makeFit(); }; $('edTry').onclick = edits.another; $('edHear').onclick = hearJoin; $('btnSave').onclick = saveSong; $('saveMp3').onclick = saveMp3; $('saveDance').onclick = saveDance; $('saveProject').onclick = saveProject;
   $('chkSnap').onchange = () => { if (S.sel && S.map) S.sel = snapSel(S.sel.a, S.sel.b); refresh(); };
   async function exportCounts() {
@@ -1431,13 +1441,16 @@
     api.bootStep('effects');
     try { buildFxControls(await fxModules()); } catch (e) { fxError = e.message; }
     api.bootDone();
+    // the song-learning model: downloaded once, at start-up
+    const st = await api.txState();
+    if (!st.installed && !st.noAuto) setTimeout(() => getModel().then(ok => ok && learnSong()), 3000);
   })();
   const drop = $('drop');
   window.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
   window.addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
   window.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) open(api.fileFromDrop(f)); });
   window.addEventListener('resize', draw);
-  S.fingerprintSong = fingerprintSong; S.findLinks = findLinks; S.showFound = showFound;
+  S.findSong = findSong; S.findLinks = findLinks; S.showFound = showFound;
   S.sec = sec; S.makeFit = makeFit; S.useFit = useFit; S.secRuns = secRuns; S.fitOptions = () => fitOptions;
-  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.saveMp3 = saveMp3; S.saveDance = saveDance; S.saveProject = saveProject; S.showTab = showTab; S.findLyrics = findLyrics; S.transcribe = transcribe; S.txOffer = txOffer; S.fxReady = () => fxReady; S.fxApply = fxApply; S.stretchRender = async () => Effects.stretchOffline(S.song.rendered, S.song.src.sampleRate, rate(), STRETCH); S.setSpeed = setSpeed; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
+  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.saveMp3 = saveMp3; S.saveDance = saveDance; S.saveProject = saveProject; S.showTab = showTab; S.findLyrics = findLyrics; S.transcribe = transcribe; S.txOffer = txOffer; S.getModel = getModel; S.learnSong = learnSong; S.fxReady = () => fxReady; S.fxApply = fxApply; S.stretchRender = async () => Effects.stretchOffline(S.song.rendered, S.song.src.sampleRate, rate(), STRETCH); S.setSpeed = setSpeed; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
 })();

@@ -1,7 +1,7 @@
-// SI Music Editor: finding a song online (main process). Which song is this (AcoustID, from a fingerprint made on
-// the computer), and where can a teacher buy or stream it (iTunes Search for the store page, then Odesli / song.link
-// for the same song on Spotify, Apple Music, Amazon, YouTube Music...). Only the fingerprint, the song's length and
-// the song's name are sent; never the music.
+// SI Music Editor: finding a song online (main process). Which song is this (from the words sung in it, written
+// down on the computer, and from its file name and tags, checked against LRCLIB's lyrics), and where can a teacher
+// buy or stream it (iTunes Search for the store page, then Odesli / song.link for the same song on Spotify, Apple
+// Music, Amazon, YouTube Music...). Only a few words, the song's name and its length are sent; never the music.
 'use strict';
 const UA = 'SI-Music-Editor (https://github.com/leeerickson/SI-Music-Editor)';
 
@@ -17,38 +17,6 @@ async function getJSON(url, opts = {}) {
     if (!r.ok && !(body && body.status === 'error')) { const e = new Error(`${new URL(url).host} answered ${r.status}`); e.status = r.status; throw e; }
     return body;
   } finally { clearTimeout(timer); }
-}
-
-// ---------- AcoustID ----------
-const ACOUSTID = 'https://api.acoustid.org/v2';
-/** Identify a song from its Chromaprint fingerprint. Returns { matches: [{ title, artist, score, id }] } or { error, code }. */
-async function identify({ fingerprint, duration, client, user }) {
-  const form = new URLSearchParams({ client, duration: String(Math.round(duration)), fingerprint, meta: 'recordings+releasegroups+compress', format: 'json' });
-  if (user) form.set('user', user);
-  const j = await getJSON(`${ACOUSTID}/lookup`, { method: 'POST', body: form, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-  if (!j || j.status !== 'ok') return { error: (j && j.error && j.error.message) || 'AcoustID didn\'t answer', code: j && j.error && j.error.code };
-  const seen = new Map();
-  for (const r of j.results || []) for (const rec of r.recordings || []) {
-    if (!rec.title) continue;
-    const artist = (rec.artists || []).map(a => a.name + (a.joinphrase || '')).join('').replace(/\s*$/, '') || (rec.artists || []).map(a => a.name).join(', ');
-    const key = (artist + ' - ' + rec.title).toLowerCase(), n = (rec.releasegroups || []).length;
-    const prev = seen.get(key);
-    if (!prev || r.score > prev.score || (r.score === prev.score && n > prev.n)) seen.set(key, { title: rec.title, artist, score: r.score, id: rec.id, n });
-  }
-  const matches = [...seen.values()].sort((a, b) => b.score - a.score || b.n - a.n).slice(0, 5).map(({ n, ...m }) => m);
-  return { matches };
-}
-/** Ask AcoustID for a user key for this computer: the teacher approves it on acoustid.org. */
-async function requestLink({ client, device }) {
-  const q = new URLSearchParams({ client, device: device || 'SI Music Editor', format: 'json' });
-  const j = await getJSON(`${ACOUSTID}/user/request_link?${q}`);
-  if (!j || j.status !== 'ok') return { error: (j && j.error && j.error.message) || 'AcoustID didn\'t answer' };
-  return { user: j.user.apikey, code: j.user.link.code, url: j.user.link.url, expires: j.user.link.expires };
-}
-async function linkStatus({ client, user }) {
-  const j = await getJSON(`${ACOUSTID}/user/link_status?${new URLSearchParams({ client, user, format: 'json' })}`);
-  if (!j || j.status !== 'ok') return { status: 'unknown', error: j && j.error && j.error.message };
-  return { status: (j.user && (j.user.status || j.user.link_status)) || j.link_status || 'unknown' };
 }
 
 // ---------- where to buy or stream ----------
@@ -135,6 +103,80 @@ async function lyrics({ artist, title, album, seconds }) {
   const best = list.filter(r => r.syncedLyrics || r.plainLyrics).sort((a, b) => score(b) - score(a))[0];
   return best && score(best) >= 3 ? lrcPick(best) : { none: true };
 }
+// ---------- which song is this: its words, file name and tags ----------
+/** Guesses at the song's name from its file name and tags. "03 - Nomanisone Island_National Movers.mp3" gives
+ *  "Nomanisone Island" (and the artist after an underscore or " - ", when it looks like one). */
+function nameHints({ name, tags } = {}) {
+  const out = [], add = (artist, title) => { title = String(title || '').trim(); artist = String(artist || '').trim(); if (title.length >= 2 && !out.some(h => norm(h.title) === norm(title) && norm(h.artist) === norm(artist))) out.push({ artist, title }); };
+  // the file name: the whole of it and its parts ("_" and " - " split them), CamelCase made into words, with track
+  // numbers, dates and studio notes ("Mastered", "Solo", "Jr Teen Large Group", "need to slow down") trimmed off the ends
+  const NOISE = /^(e?mastered|master|hd|final|radio|edit|mix|remix|cut|ending|need|to|fix|slow|down|speed|up|v\d+|solo|duet|trio|group|large|small|team|line|class|jr|junior|teen|teens|mini|senior|ballet|tap|jazz|lyrical|contemporary|acro|hip|hop|ballroom|dyw|pt|studio|track|disc|\d+)$/i;
+  const clean = x => {
+    let w = x.replace(/e?mastered|new[\s_]*ending|need[\s_]*to[\s_]*[a-z]+[\s_]*[a-z]*/gi, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/([A-Za-z])(\d{4,})/g, '$1 $2')
+      .replace(/^(disc\s*\d+\s+)?\d{1,3}[\s.-]+/i, '').replace(/[-]+/g, ' ').split(/\s+/).filter(Boolean);
+    while (w.length && NOISE.test(w[0])) w.shift();
+    while (w.length && NOISE.test(w[w.length - 1].replace(/[,.]$/, ''))) w.pop();
+    return w.join(' ').replace(/\b(radio edit|new ending)\b/gi, '').replace(/\s+/g, ' ').trim();
+  };
+  if (tags && tags.title && !/^track\s*\d+$/i.test(tags.title.trim())) add(tags.artist, String(tags.title).replace(/^\d{1,3}\s*[-.]\s*/, '').trim());
+  const base = String(name || '').replace(/\.[a-z0-9]{2,4}$/i, '');
+  const cands = [clean(base.replace(/_+/g, ' ')), ...base.split(/\s+-\s+|_+/).map(clean)].filter(x => x.length >= 2 && /[a-z]{2}/i.test(x));
+  cands.forEach(x => add('', x));
+  return out.slice(0, 4);
+}
+const STOP = new Set('the and you your for that this with are was but not all can get got its it\'s she her him his they them our out now just one when what who how have has had will from into oh ooh yeah baby la na da'.split(' '));
+const wordsOf = text => new Set(norm(text).split(' ').filter(w => w.length >= 3 && !STOP.has(w)));
+/** How much of what was sung (the transcript) is in a candidate's lyrics, 0-1. */
+function wordMatch(sung, lyricsText) {
+  const S = wordsOf(sung), L = wordsOf(lyricsText); if (S.size < 4 || !L.size) return 0;
+  let n = 0; for (const w of S) if (L.has(w)) n++;
+  return n / S.size;
+}
+/** The lines sung most (a chorus, often with the title in it): the best words to search with. */
+function hookLines(lines) {
+  const count = new Map();
+  for (const l of lines) { const k = norm(l); if (k.split(' ').length >= 2) count.set(k, (count.get(k) || 0) + 1); }
+  return [...count].sort((a, b) => b[1] - a[1] || b[0].length - a[0].length).slice(0, 3).map(([k]) => k.split(' ').slice(0, 7).join(' '));
+}
+/** Which song this is. lines = the words written down from the singing (may be empty: an instrumental, or no
+ *  transcriber yet); hints = guesses from the file. Candidates come from LRCLIB and the iTunes Store; with words, the
+ *  one whose lyrics hold most of what was sung wins (at least 40%); without, a hint must match a song's title and
+ *  length. Returns { artist, title, lyrics (LRCLIB's, if any), score, how } or { none: true }. */
+async function findByWords({ lines = [], hints = [], seconds } = {}) {
+  const sung = lines.join(' '), cands = new Map(), notes = [];
+  const addLrc = (r, from) => { if (r && r.id && !cands.has('l' + r.id)) cands.set('l' + r.id, { artist: r.artistName, title: r.trackName, duration: r.duration, lrc: r, from }); };
+  const tryIt = async fn => { try { await fn(); } catch (e) { notes.push(e.message); } };
+  for (const h of hints.slice(0, 3)) await tryIt(async () => {
+    const list = await getJSON(`${LRCLIB}/search?${new URLSearchParams(h.artist ? { track_name: h.title, artist_name: h.artist } : { q: h.title })}`) || [];
+    list.slice(0, 8).forEach(r => addLrc(r, 'name'));
+  });
+  if (sung) for (const hook of hookLines(lines)) await tryIt(async () => {
+    (await getJSON(`${LRCLIB}/search?${new URLSearchParams({ q: hook })}`) || []).slice(0, 8).forEach(r => addLrc(r, 'words'));
+    // the store knows songs by their title, which is often what the chorus sings
+    for (const it of (await itunes(hook)).slice(0, 3)) {
+      const k = 'i' + norm(it.artist + ' ' + it.title);
+      if (![...cands.values()].some(c => norm(c.artist) === norm(it.artist) && norm(c.title) === norm(it.title)) && !cands.has(k)) cands.set(k, { artist: it.artist, title: it.title, duration: it.ms / 1000, from: 'words' });
+    }
+  });
+  const near = c => !seconds || !c.duration || Math.abs(c.duration - seconds) < 25;
+  let best = null;
+  for (const c of cands.values()) {
+    let score;
+    if (sung) {
+      if (!c.lrc) { await tryIt(async () => { const r = await lyrics({ artist: c.artist, title: c.title, seconds }); if (!r.none) c.lrc = { syncedLyrics: r.synced, plainLyrics: r.plain, id: r.id, trackName: r.title, artistName: r.artist, duration: r.duration, instrumental: r.instrumental }; }); }
+      const text = c.lrc ? (c.lrc.plainLyrics || String(c.lrc.syncedLyrics || '').replace(/\[[^\]]*\]/g, ' ')) : '';
+      score = wordMatch(sung, text) + (near(c) ? 0.05 : -0.1);
+      if (score < 0.4) continue;
+    } else {
+      const h = hints.find(h => norm(h.title) === norm(c.title) || (norm(c.title).startsWith(norm(h.title)) && norm(h.title).length >= 5));
+      if (!h || !near(c) || (h.artist && norm(h.artist) !== norm(c.artist) && !norm(c.artist).includes(norm(h.artist)))) continue;
+      score = 0.5 + (c.duration && seconds ? Math.max(0, 0.5 - Math.abs(c.duration - seconds) / 50) : 0);
+    }
+    if (!best || score > best.score) best = { ...c, score };
+  }
+  if (!best) return { none: true, notes, tried: cands.size };
+  return { artist: best.artist, title: best.title, score: Math.round(best.score * 100) / 100, how: sung ? 'words' : 'name', lyrics: best.lrc ? lrcPick(best.lrc) : null, notes };
+}
 const isSpotify = s => /^https:\/\/(open|play)\.spotify\.com\/(intl-[a-z]+\/)?track\/[A-Za-z0-9]+/.test(String(s).trim());
 
-module.exports = { lyrics, setFetch, identify, requestLink, linkStatus, itunes, bestMatch, odesli, searchLinks, whereToBuy, isSpotify, norm };
+module.exports = { lyrics, setFetch, nameHints, findByWords, wordMatch, hookLines, itunes, bestMatch, odesli, searchLinks, whereToBuy, isSpotify, norm };

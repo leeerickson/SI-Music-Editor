@@ -270,21 +270,34 @@ const refDir = path.join(R, 'test', 'ref');
     const r = Sections.fit(sSong.map, sSong.cr, secs, sSong.dur, 50)[0];
     assert(/takes out (Verse [12] and Chorus [12]|Chorus 1 and Verse 2)/.test(r.about) && /own ending/.test(r.about), r.about);
   });
-  await t('find this song: AcoustID matches, the connect step, buy and stream links (canned answers)', async () => {
-    const Links = require(path.join(R, 'songlinks.js')), fake = require('./fake-net.js');
+  await t('find this song: from its words, its file name and tags; buy and stream links (canned answers)', async () => {
+    const Links = require(path.join(R, 'songlinks.js')), fake = require('./fake-net.js'), Tags = require(path.join(R, 'tags.js'));
     Links.setFetch(fake);
-    const CP = require(path.join(R, 'app', 'js', 'chromaprint.js'));
-    const x = new Float32Array(11025 * 20); for (let i = 0; i < x.length; i++) x[i] = 0.3 * Math.sin(2 * Math.PI * 220 * i / 11025 * (1 + (i / 11025 | 0) % 3 / 4));
-    const fingerprint = CP.fingerprint(x);
-    assert(/^AQAA[A-Za-z0-9_-]+$/.test(fingerprint), 'fingerprint text ' + fingerprint.slice(0, 10));
-    let r = await Links.identify({ fingerprint, duration: 150, client: 'c' });
-    assert.strictEqual(r.code, 21, 'no user key: AcoustID asks for one');
-    const link = await Links.requestLink({ client: 'c' });
-    assert.strictEqual(link.user, 'testUserKey123'); assert.strictEqual(link.code, 'ABCD-1234');
-    assert.strictEqual((await Links.linkStatus({ client: 'c', user: link.user })).status, 'approved');
-    r = await Links.identify({ fingerprint, duration: 150, client: 'c', user: link.user });
-    assert.deepStrictEqual(r.matches.map(m => `${m.artist} - ${m.title}`), ['The Test Band - Rodeo In Space', 'The Test Band feat. DJ Fake - Rodeo In Space (Remix)']);
-    assert.strictEqual(r.matches[0].id, 'rec1', 'the recording on more releases wins');
+    // the name in the file: ID3v2.3 title and artist
+    const frame = (id, txt) => { const b = Buffer.from('\0' + txt, 'latin1'), h = Buffer.alloc(10); h.write(id, 0, 'latin1'); h.writeUInt32BE(b.length, 4); return Buffer.concat([h, b]); };
+    const body = Buffer.concat([frame('TIT2', 'Rodeo In Space'), frame('TPE1', 'The Test Band')]), hd = Buffer.from([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, body.length]);
+    assert.deepStrictEqual(Tags.read(Buffer.concat([hd, body, Buffer.alloc(100)])), { title: 'Rodeo In Space', artist: 'The Test Band', album: '' });
+    assert.deepStrictEqual(Tags.read(Buffer.alloc(200)), { title: '', artist: '', album: '' });
+    // file names teachers use
+    const names = n => Links.nameHints({ name: n }).map(h => h.title);
+    assert.strictEqual(names('Disc 2 20 - New York, New York.mp3')[0], 'New York, New York');
+    assert.strictEqual(names('JrTeenLargeGroup_FunkyTown.mp3')[0], 'Funky Town');
+    assert.strictEqual(names('Mastered_PTDesignerMusic.mp3')[0], 'Designer Music');
+    assert.strictEqual(names('BeautifulDreamer1212024.mp3')[0], 'Beautiful Dreamer');
+    assert.strictEqual(names('eMastered_Rodeo In Space_HD.wav')[0], 'Rodeo In Space');
+    assert.deepStrictEqual(Links.nameHints({ name: 'x.mp3', tags: { title: '06 - Under The Sea', artist: 'Alan Menken' } })[0], { artist: 'Alan Menken', title: 'Under The Sea' });
+    // from the words: the lyrics that hold what was sung win; words that match nothing find nothing
+    const sung = ['Hold on to the sky', 'We dance till the morning', 'Turn it around', 'Hold on to the sky'];
+    assert.deepStrictEqual(Links.hookLines(sung)[0], 'hold on to the sky');
+    let r = await Links.findByWords({ lines: sung, hints: [{ artist: '', title: 'learn test' }], seconds: 41 });
+    assert.strictEqual(r.title, 'Hold On To The Sky'); assert.strictEqual(r.how, 'words'); assert(r.score > 0.9, r.score);
+    assert(/Hold on to the sky/.test(r.lyrics.synced));
+    r = await Links.findByWords({ lines: ['Completely different words here', 'Nothing like that song at all'], hints: [], seconds: 41 });
+    assert(r.none);
+    // from the file name alone: the title must match, and the length
+    r = await Links.findByWords({ hints: Links.nameHints({ name: 'eMastered_Rodeo In Space_HD.wav' }), seconds: 41 });
+    assert.strictEqual(r.title, 'Rodeo In Space'); assert.strictEqual(r.how, 'name');
+    assert((await Links.findByWords({ hints: Links.nameHints({ name: 'eMastered_Rodeo In Space_HD.wav' }), seconds: 120 })).none, 'a different length: not that song');
     assert(Links.isSpotify('https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC?si=x') && !Links.isSpotify('https://example.com/track/1'));
     const byLink = await Links.whereToBuy({ url: 'https://open.spotify.com/track/abc' });
     assert.strictEqual(byLink.title, 'Rodeo In Space');

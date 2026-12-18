@@ -64,6 +64,11 @@ async function fetchFake(url, opts = {}) {
   if (u.host === 'lrclib.net') {
     const lrc = { id: 42, trackName: 'Rodeo In Space', artistName: 'The Test Band', albumName: 'Made Up', duration: 40, instrumental: false,
       plainLyrics: 'Up in the sky\nWe ride tonight', syncedLyrics: '[00:02.00] Up in the sky\n[00:06.00] We ride tonight\n[00:10.00] Count it in\n[00:20.00] Round we go\n[00:30.00] Space rodeo\n[00:38.00]' };
+    // a song found from its words (the made-up transcriber's lines are in it)
+    const hold = { id: 77, trackName: 'Hold On To The Sky', artistName: 'The Test Band', albumName: 'Made Up', duration: 40, instrumental: false,
+      plainLyrics: 'Hold on to the sky\nWe dance till the morning\nTurn it around\nHold on to the sky', syncedLyrics: '[00:02.00] Hold on to the sky\n[00:06.20] We dance till the morning\n[00:20.40] Turn it around\n[00:30.00] Hold on to the sky' };
+    const asked = `${u.searchParams.get('track_name') || ''} ${u.searchParams.get('q') || ''}`.toLowerCase();
+    if (/hold on/.test(asked)) return json(u.pathname === '/api/get' ? hold : [hold]);
     if (u.pathname === '/api/get') return /rodeo/i.test(u.searchParams.get('track_name')) && /test band/i.test(u.searchParams.get('artist_name')) ? json(lrc) : json({ code: 404, name: 'TrackNotFound' }, 404);
     if (u.pathname === '/api/search') return json(/rodeo/i.test(u.searchParams.get('track_name') || u.searchParams.get('q') || '') ? [{ ...lrc, id: 43, duration: 200 }, lrc] : []);
   }

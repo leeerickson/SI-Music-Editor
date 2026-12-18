@@ -329,3 +329,12 @@ input[type=range]{accent-color:var(--accent)}
 .lyr-tx progress::-webkit-progress-bar{background:var(--surface-2)}
 .lyr-tx progress::-webkit-progress-value{background:linear-gradient(90deg,#E8508A,#A9A4FF,#19A7BC); border-radius:99px}
 .warn-text{color:#FFB4A8}
+/* the model download card (bottom left) and the Learning chip */
+.model-card{right:auto; left:18px; border-left-color:#19A7BC}
+.model-card .upd-icon{fill:#19A7BC}
+.model-card progress{width:260px; height:6px; appearance:none; -webkit-appearance:none; border:0; border-radius:99px; overflow:hidden; background:var(--surface-2)}
+.model-card progress::-webkit-progress-bar{background:var(--surface-2)}
+.model-card progress::-webkit-progress-value{background:linear-gradient(90deg,#E8508A,#A9A4FF,#19A7BC); border-radius:99px}
+.model-card progress[hidden]{display:none}
+.chip.learn{border-color:#19A7BC; color:#BFF3FA; background:linear-gradient(90deg,rgba(25,167,188,.22),rgba(143,137,255,.14)); animation:learn-pulse 1.6s ease-in-out infinite}
+@keyframes learn-pulse{50%{box-shadow:0 0 0 3px rgba(25,167,188,.18)}}

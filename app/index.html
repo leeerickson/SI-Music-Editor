@@ -51,6 +51,7 @@
     <span class="chip mono" id="chipBpm"></span>
     <span class="chip" id="chipMeter"></span>
     <span class="chip" id="chipKey" title="The song's main key"></span>
+    <span class="chip learn" id="chipLearn" hidden title="The app is listening to the singing to write down the lyrics, which then find the song and its sections"></span>
   </div>
   <button class="btn primary" id="btnOpen" title="Open a song or a saved project. You can also drop a file on the window (Ctrl O)"><svg><use href="#i-folder-open"/></svg>Open song</button>
 </header>
@@ -59,6 +60,12 @@
   <svg class="upd-icon"><use href="#n-eighth"/></svg>
   <div class="upd-body"><div id="updText"></div><div class="upd-acts" id="updActs"></div></div>
   <button class="upd-x" id="updClose" title="Not now" aria-label="Not now">×</button>
+</div>
+
+<div class="update-card model-card" id="txCard" hidden role="status">
+  <svg class="upd-icon"><use href="#n-beamed"/></svg>
+  <div class="upd-body"><div id="txCardText"></div><progress id="txCardBar" max="1" value="0"></progress><div class="upd-acts" id="txCardActs"></div></div>
+  <button class="upd-x" id="txCardClose" title="Hide (the download goes on)" aria-label="Hide">×</button>
 </div>
 
 <main id="main">
@@ -147,9 +154,9 @@
     </div>
     <div class="tab-page" data-tab="song">
     <div class="panel findp">
-      <div class="panel-head"><h3>Find this song</h3><div class="spacer"></div><span class="muted">Only a fingerprint and the song's name are sent, never the music.</span></div>
+      <div class="panel-head"><h3>Find this song</h3><div class="spacer"></div><span class="muted">Only a few of the sung words, the file's name and the song's length are sent, never the music.</span></div>
       <div class="find-row">
-        <button class="btn" id="findId" title="Identify the song from the music itself (AcoustID)"><svg><use href="#i-music"/></svg>Identify this song</button>
+        <button class="btn" id="findId" title="Find the song from the words sung in it (once the song is learned), its file name and its tags"><svg><use href="#i-music"/></svg>Find it from the words</button>
         <span class="muted">or</span>
         <input type="text" id="findQ" placeholder="Paste a Spotify link, or type the artist and song name" spellcheck="false">
         <button class="btn" id="findGo" title="Look up the song in the music stores (Enter)">Find where to buy it</button>
@@ -260,7 +267,6 @@
 <script src="js/keys.js"></script>
 <script src="js/sections.js"></script>
 <script src="js/theory.js"></script>
-<script src="js/chromaprint.js"></script>
 <script src="js/effects.js"></script>
 <script src="js/lyrics.js"></script>
 <script src="js/transcribe.js"></script>

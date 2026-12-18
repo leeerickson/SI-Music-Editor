@@ -1,9 +1,8 @@
 {
   "name": "si-music-editor",
   "productName": "SI Music Editor",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "updates": { "github": "leeerickson/SI-Music-Editor", "tagPrefix": "v" },
-  "acoustid": { "client": "gkkUQWdz8Q" },
   "description": "A music editor for dance teachers: beat-mapped counts of 8, cuts and moves that keep the count, Audio Fixer and Mid Verb.",
   "main": "main.js",
   "author": "Streaming Idiot",
@@ -22,7 +21,7 @@
     "model": "node build/get-model.js",
     "vendor": "node tools/build-vendor.js",
     "icons": "node tools/make-icons.js",
-    "test": "node test/unit-test.js && node test/chromaprint-test.js && node test/app-test.js",
+    "test": "node test/unit-test.js && node test/app-test.js",
     "pack:win": "electron-builder --win --x64 --dir --publish never",
     "dist:mac": "node build/mac-build.js"
   },
@@ -47,6 +46,7 @@
       "songlinks.js",
       "zipfile.js",
       "transcriber.js",
+      "tags.js",
       "package.json",
       "app/**/*",
       "!app/models/*.part"
