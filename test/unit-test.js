@@ -23,7 +23,7 @@ const refDir = path.join(R, 'test', 'ref');
   const x = wav(path.join(refDir, 'ref.wav'));
   const mel = BC.logMel(x);
   await t('log-mel matches Beat This! (PyTorch) within 0.001', () => {
-    const r = new Float32Array(fs.readFileSync(path.join(refDir, 'ref-mel.bin')).buffer.slice(0));
+    const r = new Float32Array(new Uint8Array(fs.readFileSync(path.join(refDir, 'ref-mel.bin'))).buffer);
     assert.strictEqual(mel.frames, ref.frames);
     let md = 0; for (let i = 0; i < r.length; i++) md = Math.max(md, Math.abs(r[i] - mel.data[i]));
     assert(md < 1e-3, 'max difference ' + md);
@@ -32,9 +32,18 @@ const refDir = path.join(R, 'test', 'ref');
     const ort = require(path.join(R, 'analyser.js')).loadOrt();
     const s = await ort.InferenceSession.create(fs.readFileSync(path.join(R, 'app', 'models', 'beat_this_final0.onnx')));
     const L = await BC.runChunked(mel.data, mel.frames, async inp => { const o = await s.run({ spect: new ort.Tensor('float32', inp, [1, 1500, 128]) }); return { beat: o.beat.data, down: o.downbeat.data }; });
-    const r = new Float32Array(fs.readFileSync(path.join(refDir, 'ref-final0-logits.bin')).buffer.slice(0)), n = mel.frames;
+    const r = new Float32Array(new Uint8Array(fs.readFileSync(path.join(refDir, 'ref-final0-logits.bin'))).buffer), n = mel.frames;
     let md = 0; for (let i = 0; i < n; i++) md = Math.max(md, Math.abs(L.beat[i] - r[i]), Math.abs(L.down[i] - r[n + i]));
     assert(md < 0.01, 'max difference ' + md);
+  });
+  await t('beats follow a medley: a new tempo outright, a slow part, and a half-time breakdown keeps the count', () => {
+    const fps = BC.FPS, parts = [[160, 40], [76, 40], [110, 40]], n = 120 * fps, act = new Float64Array(n), real = []; let at = 0.4;
+    parts.forEach(([bpm, secs], k) => { const end = parts.slice(0, k + 1).reduce((s, p) => s + p[1], 0); for (; at < end; at += 60 / bpm) real.push(at); });
+    for (const b of real) for (let f = Math.max(0, Math.floor(b * fps) - 3); f < Math.min(n, b * fps + 4); f++) act[f] = Math.max(act[f], Math.exp(-0.5 * (f - b * fps) ** 2));
+    const got = BC.trackBeats(act).map(f => f / fps), near = real.filter(b => got.some(g => Math.abs(g - b) < 0.05)).length / real.length;
+    assert(near > 0.96 && Math.abs(got.length - real.length) <= 6, `${(near * 100).toFixed(0)}% of the beats, ${got.length} for ${real.length}`);
+    const a2 = new Float64Array(80 * fps), b2 = []; for (let k = 0; k * 60 / 128 < 79; k++) { const b = 0.3 + k * 60 / 128; b2.push(b); if (b > 25 && b < 45 && k % 2) continue; for (let f = Math.max(0, Math.floor(b * fps) - 3); f < Math.min(a2.length, b * fps + 4); f++) a2[f] = Math.exp(-0.5 * (f - b * fps) ** 2); }
+    assert(Math.abs(BC.trackBeats(a2).length - b2.length) <= 2, 'the breakdown is counted at the same speed');
   });
   const truth = k => 0.5 + k * 60 / 124; // the reference song: 124 BPM, first downbeat at 0.5 s, drums from bar 3
   for (const engine of ['auto', 'classic']) {
@@ -445,6 +454,16 @@ const refDir = path.join(R, 'test', 'ref');
     r = AF.fix([BL, BR], sr); assert(r.bassCentred && !r.flipped, JSON.stringify(r));
     let s50 = 0; for (let i = sr / 2; i < n - sr / 2; i++) s50 += (BL[i] - BR[i]) * Math.sin(2 * Math.PI * 50 * i / sr);
     assert(Math.abs(s50 / (n - sr)) < 0.05, 'the 50 Hz is the same on both sides now: ' + s50 / (n - sr));
+    // clicks go, the music stays; drum hits are not clicks
+    { const sr2 = 44100, m = sr2 * 2, hit = i => (i % 22050 < 4000 ? 0.7 * Math.exp(-(i % 22050) / 900) * Math.sin(i * 0.9 + 1) : 0), clean = new Float32Array(m).map((_, i) => 0.25 * Math.sin(i / 30) + hit(i)), x = clean.slice();
+      assert.strictEqual(AF.declick(clean.slice(), sr2), 0, 'a drum hit is left alone');
+      for (const i of [9000, 33000, 60000]) { x[i] += 0.6; x[i + 1] += 0.55; }
+      assert.strictEqual(AF.declick(x, sr2), 3); let d = 0; for (let i = 0; i < m; i++) d = Math.max(d, Math.abs(x[i] - clean[i])); assert(d < 0.01, 'the wave is back: ' + d); }
+    // a clipped sine gets its tops back
+    { const sr2 = 44100, full = new Float32Array(sr2).map((_, i) => 1.15 * Math.sin(2 * Math.PI * 440 * i / sr2)), x = full.map(v => Math.max(-1, Math.min(1, v))), err = y => { let e = 0; for (let i = 0; i < y.length; i++) e += (y[i] - full[i]) ** 2; return e; };
+      const was = err(x); assert(AF.declip(x, sr2) > 800); assert(err(x) < was * 0.3, `closer to the real wave: ${err(x)} of ${was}`); }
+    // one side 6 dB down is brought up
+    { const a = new Float32Array(sr * 14).map((_, i) => 0.5 * Math.sin(i / 9)), b = a.map(v => v * 0.5); r = AF.fix([a, b], sr); assert.strictEqual(r.balanced, 'right'); assert(Math.abs(a[777] - b[777]) < 0.01); }
     // already right: only levelled
     const M = new Float32Array(n).map((_, i) => 0.98 * Math.sin(i / 5));
     r = AF.fix([M], sr); assert(!r.gainDb && !r.dc && !r.flipped, JSON.stringify(r));

@@ -134,9 +134,9 @@
         </div>
         <div class="spacer"></div>
         <label class="toggle" title="A click on every beat, louder on the 1"><input type="checkbox" id="chkClick"><span><svg><use href="#i-metronome"/></svg>Count-along click</span></label>
-        <label class="mini" title="How loud the count-along click is">Click<input type="range" id="clickVol" min="0" max="1" step="0.01" value="0.6"></label>
-        <label class="mini speed" title="Faster or slower without changing the key (double-click for normal speed). The saved song uses it too.">Speed<input type="range" id="speed" min="0.5" max="1.5" step="0.01" value="1"><output id="speedOut" class="mono">100%</output></label><button class="speed-reset" id="speedReset" title="Back to normal speed (100%)" aria-label="Back to normal speed" disabled><svg><use href="#i-rotate-ccw"/></svg></button>
-        <label class="mini" title="How loud the music plays here (the saved song is not changed)">Music<input type="range" id="musicVol" min="0" max="1" step="0.01" value="0.9"></label>
+        <label class="bar-ctl" id="ctlClick" title="How loud the count-along click is"><canvas class="bar-art" data-art="bar.click" aria-hidden="true"></canvas><span>Click</span><output id="clickOut" class="mono">60%</output><input type="range" id="clickVol" min="0" max="1" step="0.01" value="0.6"></label>
+        <div class="bar-speed"><label class="bar-ctl speed" id="ctlSpeed" title="Faster or slower without changing the key (double-click for normal speed). The saved song uses it too."><canvas class="bar-art" data-art="bar.speed" aria-hidden="true"></canvas><span>Speed</span><output id="speedOut" class="mono">100%</output><input type="range" id="speed" min="0.5" max="1.5" step="0.01" value="1"></label><button class="speed-reset" id="speedReset" title="Back to normal speed (100%)" aria-label="Back to normal speed" disabled><svg><use href="#i-rotate-ccw"/></svg></button></div>
+        <label class="bar-ctl" id="ctlMusic" title="How loud the music plays here (the saved song is not changed)"><canvas class="bar-art" data-art="bar.music" aria-hidden="true"></canvas><span>Music</span><output id="musicOut" class="mono">90%</output><input type="range" id="musicVol" min="0" max="1" step="0.01" value="0.9"></label>
       </div>
     </div>
 
@@ -317,6 +317,7 @@
 <script src="js/mp3.js"></script>
 <script src="js/dance.js"></script>
 <script src="js/tips.js"></script>
+<script src="js/fxart.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

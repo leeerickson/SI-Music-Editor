@@ -149,6 +149,50 @@
     return out;
   }
 
+  /** The beat period (frames) all through the song, from the clear beats' distances. Songs may change tempo outright
+   *  (a recital medley, a slow middle part), so it isn't tied to one tempo for the whole song: every half second each
+   *  possible tempo is judged by the beats within +-5 s (beats missed in between count a little, beats it can't explain
+   *  count against it), and the best path through the song changes tempo only where the music keeps the new one. */
+  function tempoCurve(pk, n, fps, { jump = 2.5, octave = 16, tie = 0.12 } = {}) {
+    const STEP = Math.round(fps / 2), W = 5 * fps, T = Math.ceil(n / STEP), P = []; for (let p = fps * 60 / 220; p <= fps * 60 / 42; p *= 1.04) P.push(p);
+    const K = P.length, iv = []; for (let i = 1; i < pk.length; i++) iv.push({ t: (pk[i] + pk[i - 1]) / 2, d: pk[i] - pk[i - 1] });
+    const near = (d, p) => Math.exp(-0.5 * Math.pow(Math.log(d / p) / 0.04, 2));
+    // what a change of tempo costs, in half seconds of full agreement: drifting is cheap, a new tempo dearer, and exactly
+    // half or double time dearest (a breakdown with fewer drums is still danced at the song's own count)
+    const cost = P.map((_, d) => { const o = Math.abs(d * Math.log(1.04) - Math.LN2) < 0.1; return d <= 2 ? d * tie : o ? octave : jump; });
+    let sc = new Float64Array(K), a = 0, b = 0; const back = [], wins = [];
+    for (let s = 0; s < T; s++) {
+      const c = s * STEP; while (a < iv.length && iv[a].t < c - W) a++; while (b < iv.length && iv[b].t <= c + W) b++;
+      wins.push([a, b]);
+      const em = new Float64Array(K); let wt = 0;
+      for (let q = a; q < b; q++) { const { t, d } = iv[q], w = (1 - Math.abs(t - c) / W * 0.7) * d; wt += w;   // by time covered, not by number
+        for (let k = 0; k < K; k++) { const p = P[k]; em[k] += w * Math.max(near(d, p), 0.55 * near(d, 2 * p), 0.35 * near(d, 3 * p), d < 0.8 * p ? -0.4 : 0); } }
+      const sure = Math.min(1, (b - a) / 6); if (wt > 0) for (let k = 0; k < K; k++) em[k] = em[k] / wt * sure;
+      const ns = new Float64Array(K), bp = new Int16Array(K);
+      for (let k = 0; k < K; k++) {
+        let v = -Infinity, from = k;
+        for (let q = 0; q < K; q++) { const x = sc[q] - cost[Math.abs(q - k)]; if (x > v) { v = x; from = q; } }
+        ns[k] = v + em[k]; bp[k] = from;
+      }
+      back.push(bp); sc = ns;
+    }
+    let k = 0; for (let q = 1; q < K; q++) if (sc[q] > sc[k]) k = q;
+    const path = new Int16Array(T); for (let s = T - 1; s >= 0; s--) { path[s] = k; k = back[s][k]; }
+    // a stretch at half or double time that comes back to the tempo it left (a breakdown) keeps that tempo throughout
+    const kept = new Uint8Array(T);
+    for (let s = 1; s < T; s++) {
+      const was = path[s - 1], d = k => Math.abs(Math.log(P[k] / P[was])); if (d(path[s]) < 0.15) continue;
+      let e = s, oct = 0; while (e < T && e - s < 90 && d(path[e]) >= 0.15) { if (Math.abs(d(path[e]) - Math.LN2) < 0.12) oct++; e++; }
+      if (e < T && d(path[e]) < 0.08 && oct >= 0.8 * (e - s)) { path.fill(was, s, e); kept.fill(1, s, e); }
+    }
+    const out = new Float64Array(n);
+    for (let s = 0; s < T; s++) {
+      const p0 = P[path[s]], v = []; for (let q = wins[s][0]; q < wins[s][1]; q++) if (Math.abs(Math.log(iv[q].d / p0)) < 0.09) v.push(iv[q].d);
+      v.sort((x, y) => x - y); const p = kept[s] ? out[s * STEP - 1] : v.length >= 3 ? v[v.length >> 1] : p0;   // the few beats in a breakdown don't get a say
+      for (let i = s * STEP; i < Math.min(n, (s + 1) * STEP); i++) out[i] = p;
+    }
+    return out;
+  }
   /** Dynamic-programming beat tracker (Ellis 2007) over a 0..1 activation at `fps`, allowing slow tempo drift.
    *  Returns beat positions in frames (fractional). The beat period follows the detected peaks locally, so songs that
    *  speed up are followed. */
@@ -165,20 +209,8 @@
       if (Math.abs(period - acPeriod) / acPeriod < 0.08) period = (period + acPeriod) / 2;
     } else period = acPeriod;
     if (opts.period) period = opts.period;
-    // local period: median of peak intervals in a +-8 s window, constrained to +-15% of the global one
-    const local = new Float64Array(n).fill(period);
-    if (pk.length >= 8) {
-      const W = 8 * fps;
-      for (let i = 0, a = 0, b = 0; i < n; i += 10) {
-        while (a < pk.length && pk[a] < i - W) a++;
-        while (b < pk.length && pk[b] <= i + W) b++;
-        const iv = []; for (let k = a + 1; k < b; k++) { const d = pk[k] - pk[k - 1]; if (Math.abs(d / period - 1) < 0.25) iv.push(d); }
-        let p = period; if (iv.length >= 4) { iv.sort((x, y) => x - y); p = iv[iv.length >> 1]; }
-        p = Math.max(period * 0.85, Math.min(period * 1.15, p));
-        for (let j = i; j < Math.min(n, i + 10); j++) local[j] = p;
-      }
-    }
-    const tight = opts.tightness ?? 300;
+    const local = (!opts.period && pk.length >= 12 && tempoCurve(pk, n, fps, opts.curve)) || new Float64Array(n).fill(period);
+    const tight = opts.tightness ?? 150;
     const score = new Float64Array(n), back = new Int32Array(n).fill(-1);
     const obs = new Float64Array(n); for (let i = 0; i < n; i++) obs[i] = act[i] - 0.1; // a little cost for a beat in silence
     for (let i = 0; i < n; i++) {
@@ -392,5 +424,5 @@
     return out;
   }
 
-  return { SR, NFFT, HOP, FPS, NMELS, logMel, sigmoid, runChunked, peaks, estimatePeriod, trackBeats, trimSilence, findBars, phraseParity, onsetEnvelope, classicActivations, attackCurve, refineToOnsets, kickCurve, snapToKicks, alignToAttacks, smoothBeats, makeFFT };
+  return { SR, NFFT, HOP, FPS, NMELS, logMel, sigmoid, runChunked, peaks, estimatePeriod, tempoCurve, trackBeats, trimSilence, findBars, phraseParity, onsetEnvelope, classicActivations, attackCurve, refineToOnsets, kickCurve, snapToKicks, alignToAttacks, smoothBeats, makeFFT };
 }));

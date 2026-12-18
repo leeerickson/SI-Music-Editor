@@ -99,6 +99,16 @@ main{flex:1; min-height:0; overflow:auto; position:relative}
 .toggle input:focus-visible + span{outline:2px solid var(--accent); outline-offset:2px}
 .mini{display:inline-flex; align-items:center; gap:7px; font-size:12px; color:var(--muted)}
 .mini input{width:90px; accent-color:var(--accent)}
+/* the play bar's Click, Speed and Music: a moving picture, with the name and value right on top of the slider */
+.bar-ctl{display:grid; grid-template-columns:34px 1fr auto; align-items:center; gap:0 8px; width:158px; padding:4px 9px 1px 6px; border:1px solid color-mix(in srgb, var(--mod) 18%, var(--line)); border-radius:11px; background:rgba(10,13,20,.45); font-size:12px; transition:border-color .2s, box-shadow .2s}
+.bar-ctl:hover,.bar-ctl:focus-within,.bar-ctl.held{border-color:color-mix(in srgb, var(--mod) 65%, var(--line)); box-shadow:0 0 16px -6px var(--mod)}
+.bar-art{grid-row:1/3; width:34px; height:36px; display:block}
+.bar-ctl > span{font-weight:600; color:var(--ink)}
+.bar-ctl output{font-size:11.5px; color:color-mix(in srgb, var(--mod) 50%, #fff); font-variant-numeric:tabular-nums}
+.bar-ctl input[type=range]{grid-column:2/-1; width:100%; min-width:0; margin:0}
+#ctlClick{--mod:var(--tape-1)} #ctlSpeed{--mod:var(--tape-2); padding-right:34px; width:178px} #ctlMusic{--mod:var(--accent)}
+#ctlSpeed.changed output{color:#F5D76E}
+.bar-speed{position:relative} .bar-speed .speed-reset{position:absolute; right:7px; top:50%; transform:translateY(-50%); margin:0}
 .fix-grid{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px}
 .btn.fix{display:grid; grid-template-columns:1fr auto; justify-items:start; text-align:left; gap:2px 8px; padding:9px 12px; white-space:normal}
 .btn.fix b{font-weight:600; font-size:13px}
@@ -176,17 +186,19 @@ main{flex:1; min-height:0; overflow:auto; position:relative}
 .seg button{border:0; background:none; color:var(--muted); padding:5px 12px; font-size:12px; cursor:pointer}
 .seg button.on{background:rgba(143,137,255,.18); color:#fff}
 .fx-body{margin-top:12px}
-.fx-row{display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr)); gap:8px 24px; margin-bottom:12px}
+.fx-row{display:grid; grid-template-columns:repeat(var(--n,6),minmax(0,1fr)); gap:10px; margin-bottom:12px}
+.fx-row.n4{--n:4} .fx-row.n9{--n:5} @media (min-width:1700px){.fx-row.n9{--n:9}}
+@media (max-width:1100px){.fx-row.n6,.fx-row.n9{--n:3}} @media (max-width:720px){.fx-row.n4,.fx-row.n6,.fx-row.n9{--n:2}}
 .fx-row h4,.fx-band h4{grid-column:1/-1; margin:2px 0 0; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); font-weight:700}
-.fx-sl{display:grid; grid-template-columns:100px 1fr 70px; align-items:center; gap:8px; font-size:13px}
-.fx-sl input[type=range]{width:100%}
-.fx-sl output{font-size:12px; color:var(--muted); text-align:right; font-variant-numeric:tabular-nums}
-.fx-sl select{padding:3px 6px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:inherit; font-size:12px}
-.fx-sl.big{grid-template-columns:92px 1fr 64px; font-weight:600}
-.fx-sl .ends{display:flex; justify-content:space-between; font-size:10.5px; color:var(--muted); grid-column:2; margin-top:-6px}
+/* one control: its name and value sit right on top of its own slider */
+.fx-sl{display:grid; grid-template-columns:1fr auto; align-items:center; gap:3px 8px; font-size:13px; position:relative; min-width:0}
+.fx-sl > span{font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.fx-sl input[type=range],.fx-sl > select{grid-column:1/-1; width:100%; margin:0}
+.fx-sl output{font-size:12px; text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums}
+.fx-sl > select{padding:3px 6px; border:1px solid var(--line); border-radius:6px; font-size:12px}
 .fx-bands{display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:12px}
 .fx-band{border:1px solid var(--line); border-radius:8px; padding:8px 10px; display:grid; gap:6px; border-top:3px solid var(--bc)}
-.fx-band .fx-sl{grid-template-columns:70px 1fr 56px}
+.fx-band{--mod:var(--bc)}
 .fx-gr{height:6px; border-radius:3px; background:#1e2433; overflow:hidden}
 .fx-gr i{display:block; height:100%; width:0; background:var(--bc); transition:width .1s}
 @media (max-width:1150px){.fx-bands{grid-template-columns:repeat(2,1fr)}}
@@ -202,8 +214,6 @@ main{flex:1; min-height:0; overflow:auto; position:relative}
 .lyr-plain{white-space:pre-wrap; font-size:13px; line-height:1.55; max-height:320px; overflow:auto}
 
 /* speed */
-.mini.speed output{min-width:42px; font-size:12px; color:var(--muted); text-align:right}
-.mini.speed.changed output{color:#F5D76E}
 /* steps: one tab per part of the work, in the order it's done */
 .tabs{display:flex; gap:4px; border-bottom:1px solid var(--line); margin-top:2px}
 .tabs button{display:inline-flex; align-items:center; gap:8px; padding:9px 16px 10px; background:none; border:0; border-bottom:2px solid transparent; color:var(--muted); font:600 13px var(--f-body, inherit); cursor:pointer; margin-bottom:-1px}
@@ -415,14 +425,27 @@ main:has(#busy:not([hidden])) #empty{visibility:hidden}
 .fx-card .fx-row h4{color:color-mix(in srgb, var(--mod) 60%, var(--muted))}
 .fx-card .fx-sl > span{color:var(--ink)}
 .fx-card .fx-sl output{font-family:var(--f-mono); color:color-mix(in srgb, var(--mod) 50%, #fff); background:#0A0D14; border-radius:5px; padding:2px 6px; box-shadow:inset 0 0 6px rgba(0,0,0,.7)}
-/* faders: a dark slot filled with the module's colour up to the value, and a glowing cap */
-.fx-card input[type=range]{-webkit-appearance:none; appearance:none; height:22px; background:transparent; cursor:pointer; --p:50%}
-.fx-card input[type=range]::-webkit-slider-runnable-track{height:6px; border-radius:3px; box-shadow:inset 0 1px 2px rgba(0,0,0,.8);
-  background:linear-gradient(90deg, color-mix(in srgb, var(--mod) 55%, transparent), var(--mod)) 0/var(--p) 100% no-repeat, #0A0D14}
-.fx-card input[type=range]::-webkit-slider-thumb{-webkit-appearance:none; width:14px; height:18px; margin-top:-6px; border-radius:4px; border:1px solid rgba(255,255,255,.35);
-  background:linear-gradient(180deg,#F4F6FB,#A9B0C4); box-shadow:0 0 0 2px rgba(0,0,0,.35), 0 0 10px color-mix(in srgb, var(--mod) 70%, transparent)}
-.fx-card input[type=range]:hover::-webkit-slider-thumb{box-shadow:0 0 0 2px rgba(0,0,0,.35), 0 0 16px var(--mod)}
-.fx-card.off input[type=range]::-webkit-slider-runnable-track{background:linear-gradient(90deg,#3a4157,#4a5270) 0/var(--p) 100% no-repeat, #0A0D14}
+/* faders: a dark slot filled with the module's colour up to the cap's middle, and a glowing cap */
+:is(.fx-card,.bar-ctl) input[type=range]{-webkit-appearance:none; appearance:none; height:22px; background:transparent; cursor:grab; --a:0; --b:.5; --x:calc(8px + (100% - 16px)*var(--a)); --y:calc(8px + (100% - 16px)*var(--b))}
+:is(.fx-card,.bar-ctl) input[type=range]:active{cursor:grabbing}
+:is(.fx-card,.bar-ctl) input[type=range]::-webkit-slider-runnable-track{height:8px; border-radius:4px; box-shadow:inset 0 1px 2px rgba(0,0,0,.8); --c1:color-mix(in srgb, var(--mod) 50%, #0A0D14); --c2:var(--mod);
+  background:linear-gradient(90deg, #0A0D14 var(--x), var(--c1) var(--x), var(--c2) var(--y), #0A0D14 var(--y))}
+:is(.fx-card,.bar-ctl) input[type=range]::-webkit-slider-thumb{-webkit-appearance:none; width:16px; height:16px; margin-top:-4px; border-radius:50%; border:3px solid #F4F6FB;
+  background:var(--mod); box-shadow:0 0 0 2px rgba(0,0,0,.35), 0 0 10px color-mix(in srgb, var(--mod) 70%, transparent); transition:transform .18s cubic-bezier(.3,1.8,.5,1), box-shadow .18s}
+:is(.fx-card,.bar-ctl) input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.15); box-shadow:0 0 0 2px rgba(0,0,0,.35), 0 0 16px var(--mod)}
+.held input[type=range]::-webkit-slider-thumb{transform:scale(1.35); box-shadow:0 0 0 5px color-mix(in srgb, var(--mod) 28%, transparent), 0 0 22px var(--mod)}
+:is(.fx-card,.bar-ctl).off input[type=range]::-webkit-slider-runnable-track{--c1:#3a4157; --c2:#4a5270}
+:is(.fx-card,.bar-ctl).off input[type=range]::-webkit-slider-thumb{background:#5d6785}
+/* a tile: the moving picture of what the control does, over its name, value and slider */
+.fx-sl.tile{padding:0 10px 7px; border:1px solid color-mix(in srgb, var(--mod) 18%, var(--line)); border-radius:12px; overflow:hidden; background:linear-gradient(180deg, rgba(10,13,20,.75), rgba(10,13,20,.3));
+  align-content:start; transition:border-color .2s, box-shadow .2s, transform .2s cubic-bezier(.2,.8,.2,1)}
+.fx-sl.tile:hover,.fx-sl.tile:focus-within{border-color:color-mix(in srgb, var(--mod) 60%, var(--line)); transform:translateY(-2px); box-shadow:0 8px 20px -10px var(--mod)}
+.fx-sl.tile.held{border-color:var(--mod); box-shadow:0 0 22px -4px var(--mod)}
+.fx-art{grid-column:1/-1; width:100%; height:56px; margin:8px 0 4px; display:block}
+.fx-sl .ends{position:absolute; left:10px; right:10px; top:51px; display:flex; justify-content:space-between; font-size:10px; line-height:12px; color:var(--muted); pointer-events:none}
+.fx-sl output.pop{animation:valpop .4s cubic-bezier(.3,1.6,.5,1)}
+@keyframes valpop{0%{transform:scale(1)} 35%{transform:scale(1.25); box-shadow:0 0 14px var(--mod)} 100%{transform:scale(1)}}
+@media (prefers-reduced-motion: reduce){ .fx-sl output.pop{animation:none} .fx-sl.tile,:is(.fx-card,.bar-ctl) input[type=range]::-webkit-slider-thumb{transition:none} .fx-sl.tile:hover,.fx-sl.tile:focus-within{transform:none} }
 .fx-card .seg button.on{background:color-mix(in srgb, var(--mod) 22%, transparent)}
 .fx-band{background:rgba(10,13,20,.5)}
 .fx-card .fx-sl output:empty{visibility:hidden}

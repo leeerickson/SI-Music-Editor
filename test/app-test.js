@@ -116,6 +116,13 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.evaluate(() => window.SME.stop());
     assert(r.t > 5.0 && r.t < 6.6, 'time ' + r.t); assert(/^[1-8]$/.test(r.count), r.count); assert(/Eight [23]/.test(r.eight), r.eight);
   });
+  await t('the timeline scrolls smoothly under the playhead while playing', async () => {
+    const r = await w.evaluate(async () => { const S = window.SME, keep = { ...S.view }; S.view.zoom = 1; S.view.start = 0; S.refresh();
+      const sp = S.spanSec(); S.play(sp * 0.3); const a = []; const t0 = performance.now();
+      while (performance.now() - t0 < 4500) { await new Promise(requestAnimationFrame); a.push({ v: S.view.start, f: (S.now() - S.view.start) / sp }); }
+      S.stop(); Object.assign(S.view, keep); S.refresh(); let big = 0; for (let i = 1; i < a.length; i++) big = Math.max(big, Math.abs(a[i].v - a[i - 1].v) / sp); return { n: a.length, big, first: a[0].v, last: a[a.length - 1].v, f: a[a.length - 1].f }; });
+    assert(r.first === 0 && r.last > 0.5, 'it scrolled: ' + JSON.stringify(r)); assert(r.big < 0.15, 'no jumps: ' + JSON.stringify(r)); assert(Math.abs(r.f - 0.4) < 0.06, 'the playhead stays put: ' + JSON.stringify(r));
+  });
   await t('fix buttons: double, half, steady, reset', async () => {
     await tab(w, 'counts');
     const n = await w.evaluate(() => window.SME.map.beats.length);
@@ -130,7 +137,8 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   const even = st => { const g = st.gaps.slice(2, -2), med = g.slice().sort((a, b) => a - b)[g.length >> 1]; return Math.max(...g.map(v => Math.abs(v - med))); };
   let orig, kept;
   await t('dragging inside an eight selects the whole eight', async () => {
-    await w.evaluate(() => { const S = window.SME; S.view.zoom = 2; S.view.start = 0; S.refresh(); document.querySelector('main').scrollTo(0, 0); });
+    // the playhead goes to the start: left where the last test stopped, it can sit under the drag and be dragged instead
+    await w.evaluate(() => { const S = window.SME; S.seek(0); S.view.zoom = 2; S.view.start = 0; S.refresh(); document.querySelector('main').scrollTo(0, 0); });
     orig = await state();
     const B = await w.evaluate(() => window.SME.map.beats);
     const p1 = await xOf((B[10] + B[11]) / 2), p2 = await xOf((B[12] + B[13]) / 2);
@@ -362,6 +370,21 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert.strictEqual(await w.locator('#fxFixerOn').isChecked(), true);
     assert.strictEqual(await w.locator('#fxFixerSimple [data-sym=glue] output').innerText(), '75%');
     await w.selectOption('#fxVerbPreset', 'plate');
+    await w.click('#fxView button[data-v=simple]');
+    const tiles = await w.evaluate(() => [...document.querySelectorAll('#fxFixerSimple .fx-sl, #fxVerbCtl .fx-sl')].map(el => { const c = el.querySelector('canvas'), n = el.querySelector('span').getBoundingClientRect(), s = el.querySelector('input,select').getBoundingClientRect(), o = el.querySelector('output').getBoundingClientRect();
+      const px = c && c.width ? c.getContext('2d').getImageData(0, 0, c.width, c.height).data : []; let ink = 0; for (let i = 3; i < px.length; i += 4) if (px[i] > 20) ink++;
+      return { sym: el.dataset.sym, gap: s.top - n.bottom, left: n.left - s.left, right: s.right - o.right, ink }; }));
+    await w.waitForTimeout(500);
+    assert.strictEqual(tiles.length, 16);
+    for (const q of tiles) assert(q.gap >= -1 && q.gap < 12 && Math.abs(q.left) < 3, 'the name sits right above its slider: ' + JSON.stringify(q));
+    await w.waitForFunction(() => [...document.querySelectorAll('#fxFixerSimple canvas, #fxVerbCtl canvas')].every(c => { if (!c.width) return false; const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < px.length; i += 4) if (px[i] > 20) return true; return false; }), null, { timeout: 5000 });
+    const glue = w.locator('#fxFixerSimple [data-sym=glue] input');
+    assert(Math.abs(+await glue.inputValue() - 750) <= 1, 'the preset slid the cap to 75%');
+    const gb = await glue.boundingBox(); await w.mouse.move(gb.x + 8 + (gb.width - 16) * 0.75, gb.y + gb.height / 2); await w.mouse.down(); await w.mouse.move(gb.x + 8 + (gb.width - 16) * 0.3, gb.y + gb.height / 2, { steps: 8 }); await shot(w, '14a-drag'); await w.mouse.up();
+    const gv = parseInt(await w.locator('#fxFixerSimple [data-sym=glue] output').innerText(), 10); assert(Math.abs(gv - 30) <= 2, 'dragged to 30%: ' + gv);
+    await w.selectOption('#fxPreset', 'youtube'); await w.evaluate(() => window.SME.play(5)); await w.waitForTimeout(800); await shot(w, '14b-tiles-playing'); await w.evaluate(() => window.SME.stop());
+    if (shots) { await w.setViewportSize({ width: 2000, height: 1000 }); await w.waitForTimeout(300); await shot(w, '14c-tiles-wide'); await w.setViewportSize({ width: 1360, height: 900 }); }
+    await w.click('#fxView button[data-v=detail]');
     assert.strictEqual(await w.evaluate(() => window.SME.fx.verb.on), true);
     const live = await w.evaluate(async () => { const c = await window.SME.fxReady(); return c ? { errors: c.errors } : null; });
     assert(live, 'live effects chain started'); assert.deepStrictEqual(live.errors, []);
@@ -506,6 +529,30 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(await w.locator('.lyr-line').count() > 0, 'the lyrics were kept');
     await app.close();
   });
+  await t('a song saved by the last version: worked on, it keeps its counts; untouched, it is mapped again and keeps its speed', async () => {
+    app = await launch(); w = await app.firstWindow(); w.on('pageerror', e => errors.push(e.message)); await w.waitForSelector('#drop'); await w.waitForFunction(() => window.SME && window.SME.open, null, { timeout: 20000 });
+    await w.evaluate(f => window.SME.open(f), song);
+    const hash = await w.evaluate(() => window.SME.song.hash), orig = await w.evaluate(h => window.sme.cacheGet(h), hash);
+    assert.strictEqual(orig.version, 3);
+    const reopen = async worked => {
+      const old = JSON.parse(JSON.stringify(orig)), d = old.detected;
+      for (const k of ['beats', 'strength', 'isDown']) d[k] = d[k].slice(0, -4);   // an older map: four beats short
+      old.map = JSON.parse(JSON.stringify(d)); if (worked) old.map.anchors = [d.anchors[0] + 1];
+      Object.assign(old, { version: 2, speed: 0.9, sections: null, secAuto: 0, edit: { segs: [{ t0: 0, t1: 40 }], fadeOut: 0 } });
+      old.edit.segs[0].t1 = await w.evaluate(() => window.SME.song.src.duration);
+      await w.evaluate(([h, c]) => window.sme.cachePut(h, c), [hash, old]);
+      await w.evaluate(f => window.SME.open(f), song);
+      const now = await w.evaluate(() => ({ n: window.SME.srcMap.beats.length, anchors: window.SME.srcMap.anchors, speed: window.SME.speed, found: !!window.SME.found }));
+      return { old, now };
+    };
+    let r = await reopen(true);
+    assert.strictEqual(r.now.n, r.old.map.beats.length, 'the worked-on map was kept'); assert.deepStrictEqual(r.now.anchors, r.old.map.anchors); assert.strictEqual(r.now.speed, 0.9);
+    r = await reopen(false);
+    assert(r.now.n > r.old.map.beats.length, `mapped again: ${r.now.n} beats, was ${r.old.map.beats.length}`); assert.strictEqual(r.now.speed, 0.9); assert(r.now.found, 'the found song was kept');
+    await w.evaluate(([h, c]) => window.sme.cachePut(h, c), [hash, orig]);
+    await app.close();
+  });
+
   await t('learning: the model downloads at start-up ("Updating the model"); a new song is learned as it opens, its words find the song and its timed lyrics', async () => {
     // a recording the app hasn't seen (one sample changed), with a file name that names no song
     const fresh = path.join(userData, 'learn-test.wav'), b = fs.readFileSync(song); b[b.length - 2] ^= 1; fs.writeFileSync(fresh, b);

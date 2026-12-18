@@ -192,7 +192,18 @@
       else if (p.sung && Math.abs(p.rep - q.rep) >= 0.5) wb[b] = 0.8;
       else if (p.sung && q.sung && p.rep > 0.5 && q.rep > 0.5 && p.lines[0] !== q.lines[0] && W.some((x, j) => j !== b && x.lines[0] === q.lines[0] && j > 0 && W[j - 1].lines[0] !== q.lines[0] && W[j - 1].rep < 0.5)) wb[b] = 0.5;   // a chorus's first line
     }
-    const bound = b => (b <= 0 || b >= n ? 0 : 0.55 * cN[b] + 0.45 * rN[b] + wb[b]);
+    // another piece starting (a recital medley): the tempo is a new one and stays there, or the music stopped just before
+    const piece = new Float64Array(n + 1), B = map.beats;
+    const beatLen = (a, b) => { const v = []; for (let i = F[a].s; i + 1 < B.length && i < F[b - 1].e; i++) v.push(B[i + 1] - B[i]); v.sort((p, q) => p - q); return v[v.length >> 1] || 0.5; };
+    const levels = en.db.filter(v => v > -90).sort((p, q) => p - q), usual = levels[levels.length >> 1] ?? -20;
+    for (let b = 1; b < n; b++) {
+      if (b >= 2 && b + 2 <= n && Math.abs(Math.log(beatLen(b - 2, b) / beatLen(b, b + 2))) > 0.13) piece[b] = 0.8;
+      const s = F[b].s; let low = 0; for (let i = Math.max(0, s - 2); i < s; i++) low = Math.min(low, en.db[i] - usual);
+      if (low < -28) piece[b] = Math.max(piece[b], 0.8);
+    }
+    // a slow change shows at several eights in a row: only the middle of it counts
+    for (let b = 1; b < n; b++) if (piece[b]) { let e = b; while (e + 1 < n && piece[e + 1]) e++; const m = (b + e) >> 1; for (let i = b; i <= e; i++) if (i !== m) piece[i] = 0; b = e; }
+    const bound = b => (b <= 0 || b >= n ? 0 : 0.55 * cN[b] + 0.45 * rN[b] + wb[b] + piece[b]);
     // 4) the best cut into sections: strong boundaries, sections of 2, 4 or 8 eights preferred
     const shape = { 1: -0.25, 2: 0.05, 3: -0.12, 4: 0.12, 5: -0.15, 6: -0.02, 7: -0.15, 8: 0.06 };
     const best = new Float64Array(n + 1).fill(-Infinity), from = new Int32Array(n + 1);

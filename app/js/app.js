@@ -8,7 +8,7 @@
   const api = window.sme;
   const TAPES = ['#F2C200', '#E8508A', '#19A7BC', '#45A852', '#F07B24', '#9A6BF7'];
   const ZOOMS = [1, 2, 4, 8, 16, 32, Infinity];   // eights on screen; Infinity = the whole song
-  const CACHE_VERSION = 2; // 2: beats lined up with the drum attacks (0.1.1)
+  const CACHE_VERSION = 3; // 2: beats lined up with the drum attacks (0.1.1); 3: tempo changes within a song (0.26)
 
   let zoomBefore = 2;
   const S = {
@@ -113,7 +113,7 @@
   function started(from) {
     playing = true; nextClick = S.map ? Counts.nearestBeat(S.map, from - 0.001) : 0;
     if (S.map && S.map.beats[nextClick] < from - 0.001) nextClick++;
-    clickTimer = setInterval(scheduleClicks, 25); scheduleClicks();
+    clickTimer = setInterval(scheduleClicks, 25); scheduleClicks(); smT = from; smAt = performance.now(); barRun();
     $('playIcon').innerHTML = '<use href="#i-pause"/>'; $('btnPlay').classList.add('playing');
     loop();
   }
@@ -161,8 +161,23 @@
       S.song = { name: f.name, path: f.path, hash: f.hash, tags: f.tags || {}, fixed, src, srcCh, buffer: src, duration: src.duration };
       S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); findInfo(''); S.fx = Effects.tidy(null); S.lyrics = null; S.lyrPlaced = []; S.speed = 1; S.secAuto = 0;
       if (proj && proj.song && proj.song.hash && proj.song.hash !== f.hash) alertNote(`${f.name} isn't quite the same recording the project was made with, so the counts and edits may not fit it.`);
-      const cached = proj && proj.state ? { ...proj.state, version: CACHE_VERSION } : await api.cacheGet(f.hash);
+      let cached = proj && proj.state ? { ...proj.state, version: CACHE_VERSION } : await api.cacheGet(f.hash);
       S.projectPath = proj ? proj.file : null;
+      // saved by the last version: a song somebody has worked on keeps its map and all the work; one nobody has touched
+      // is mapped again, keeping what doesn't depend on the map (which song it is, its words, the sound, the speed)
+      if (cached && cached.version === CACHE_VERSION - 1 && cached.map) {
+        const worked = (cached.edit && cached.edit.segs && !Edit.isWhole(cached.edit, src.duration))
+          || (cached.detected && JSON.stringify(cached.map) !== JSON.stringify(cached.detected))
+          || (Array.isArray(cached.sections) && cached.sections.length && !cached.secAuto);
+        if (worked) cached.version = CACHE_VERSION;
+        else {
+          if (cached.found) S.found = cached.found;
+          if (cached.fx) S.fx = Effects.tidy(cached.fx);
+          if (cached.lyrics) S.lyrics = cached.lyrics;
+          if (cached.speed > 0) S.speed = cached.speed;
+          cached = null;
+        }
+      }
       if (cached && cached.version === CACHE_VERSION && cached.map) {
         S.srcMap = cached.map; S.detected = cached.detected || cached.map; S.engine = cached.engine; S.note = cached.note || '';
         if (cached.edit && cached.edit.segs && cached.edit.segs.length) S.edit = Edit.cloneEdit(cached.edit);
@@ -711,7 +726,7 @@
   }
 
   function showSpeed() {
-    const r = rate(); $('speed').value = r;
+    const r = rate(); $('speed').value = r; barPaint();
     const t = S.map ? Counts.tempo(S.map) : null;
     $('speedOut').textContent = `${Math.round(r * 100)}%`;
     $('speed').closest('label').classList.toggle('changed', Math.abs(r - 1) > 0.001);
@@ -736,11 +751,38 @@
     save(); showSpeed(); refresh();
   }
   let speedTimer = 0;
+  // the play bar's sliders: their colour and value, and their pictures (moving while the song plays, or just after a change)
+  let barArt = null, barOn = false, barUntil = 0, barLast = 0;
+  function barPaint() {
+    if (!barArt) { barArt = {}; document.querySelectorAll('.bar-art').forEach(c => { barArt[c.dataset.art] = FxArt.add(c, c.dataset.art); }); }
+    const c = +$('clickVol').value, m = +$('musicVol').value, s = +$('speed').value - 0.5;
+    const fill = (id, a, b) => { $(id).style.setProperty('--a', Math.min(a, b)); $(id).style.setProperty('--b', Math.max(a, b)); };
+    fill('clickVol', 0, c); fill('musicVol', 0, m); fill('speed', 0.5, s);
+    $('clickOut').textContent = `${Math.round(c * 100)}%`; $('musicOut').textContent = `${Math.round(m * 100)}%`;
+    $('ctlClick').classList.toggle('off', !$('chkClick').checked);
+    barArt['bar.click'].set(c); barArt['bar.music'].set(m); barArt['bar.speed'].set(s);
+    barRun();
+  }
+  function barRun() {
+    barUntil = performance.now() + 900; if (barOn) return; barOn = true;
+    const frame = ms => {
+      if (!playing && performance.now() > barUntil) { barOn = false; return; }
+      requestAnimationFrame(frame); if (ms - barLast < 30) return; barLast = ms;
+      let live = null;
+      if (playing && anPost && S.map) {
+        const B = S.map.beats, t = now(); let i = Counts.nearestBeat(S.map, t); if (B[i] > t && i > 0) i--;
+        const p = Math.max(0, Math.min(1, (t - B[i]) / ((B[i + 1] || B[i] + 0.5) - B[i])));
+        live = { ...liveBands(), swing: (i % 2 ? -1 : 1) * Math.cos(Math.PI * p), hit: Math.pow(1 - p, 3), one: S.lay.count[i] === 1 && p < 0.5 };
+      }
+      FxArt.frame(ms, live, 'bar');
+    };
+    requestAnimationFrame(frame);
+  }
   // while the slider moves, the music follows it at once; the rest (saving, the BPM) catches up when it stops
   $('speed').oninput = () => {
     const r = Math.max(0.5, Math.min(1.5, Math.round(+$('speed').value * 100) / 100));
     $('speedOut').textContent = `${Math.round(r * 100)}%`;
-    glideTo(r);
+    glideTo(r); barPaint();
     clearTimeout(speedTimer); speedTimer = setTimeout(() => setSpeed(r), 150);
   };
   $('speed').ondblclick = () => setSpeed(1);
@@ -974,41 +1016,57 @@
       const st = p.unit === 'Hz' || p.unit === '%' || (p.unit === 'ms' && v >= 10) || p.unit === '' ? 1 : 0.1; return Math.round(v / st) * st; };
     const get = () => { const v = S.fx[key].v; return sym in v ? v[sym] : p.def; };
     const set = v => { S.fx[key].v[sym] = v; S.fx[key].on = true; fxApply(); };
-    let refresh;
+    // a small moving picture of what it does (simple view and Mid Verb), then its name and value right above the slider
+    const name = `${key}.${sym}`, pic = FxArt.has(name) ? '<canvas class="fx-art" aria-hidden="true"></canvas>' : '';
+    el.classList.toggle('tile', !!pic);
+    let refresh, art = null;
     if (p.flags & 8 || p.flags & 2) {
       const opts = ENUMS[sym] || ['Off', 'On'];
-      el.innerHTML = `<span>${esc(label)}</span><select>${opts.map((o, i) => `<option value="${i}">${esc(o)}</option>`).join('')}</select><output></output>`;
+      el.innerHTML = `${pic}<span>${esc(label)}</span><output></output><select>${opts.map((o, i) => `<option value="${i}">${esc(o)}</option>`).join('')}</select>`;
+      if (pic) art = FxArt.add(el.querySelector('canvas'), name);
       const sel = el.querySelector('select'); sel.onchange = () => set(+sel.value);
-      refresh = () => { sel.value = String(Math.round(get())); };
+      refresh = () => { const i = Math.round(get()); sel.value = String(i); if (art) art.set(i / Math.max(1, opts.length - 1)); };
     } else {
-      el.innerHTML = `<span>${esc(label)}</span><input type="range" min="0" max="1000" step="1"><output></output>${ends ? `<div class="ends"><span>${ends[0]}</span><span>${ends[1]}</span></div>` : ''}`;
+      el.innerHTML = `${pic}<span>${esc(label)}</span><output></output><input type="range" min="0" max="1000" step="1">${ends ? `<div class="ends"><span>${ends[0]}</span><span>${ends[1]}</span></div>` : ''}`;
+      if (pic) art = FxArt.add(el.querySelector('canvas'), name);
       const inp = el.querySelector('input'), out = el.querySelector('output');
-      inp.oninput = () => { const v = fromPos(+inp.value); out.textContent = fmtVal(p, v); inp.style.setProperty('--p', inp.value / 10 + '%'); set(v); };
-      inp.ondblclick = () => { delete S.fx[key].v[sym]; fxApply(); };
-      refresh = () => { const v = get(); inp.value = toPos(v); out.textContent = fmtVal(p, v); inp.style.setProperty('--p', inp.value / 10 + '%'); };
+      // the colour runs from the left, or from 0 in the middle where a setting goes both ways (Tone, Volume)
+      const zero = !log && p.min < 0 && p.max > 0 ? toPos(0) / 1000 : 0;
+      const paint = () => { const r = inp.value / 1000; inp.style.setProperty('--a', Math.min(r, zero)); inp.style.setProperty('--b', Math.max(r, zero)); };
+      let held = false, glide = 0;
+      const moveTo = to => { cancelAnimationFrame(glide); const from = +inp.value;
+        // presets and double-clicks slide the cap over; small steps, hidden sliders and "reduce motion" go straight there
+        if (Math.abs(to - from) < 8 || inp.offsetParent === null || matchMedia('(prefers-reduced-motion: reduce)').matches) { inp.value = to; paint(); return; }
+        const t0 = performance.now(), step = () => { const q = Math.min(1, (performance.now() - t0) / 380); inp.value = from + (to - from) * (1 - Math.pow(1 - q, 3)); paint(); if (q < 1) glide = requestAnimationFrame(step); };
+        glide = requestAnimationFrame(step); out.classList.remove('pop'); void out.offsetWidth; out.classList.add('pop'); };
+      inp.onpointerdown = () => { cancelAnimationFrame(glide); held = true; el.classList.add('held'); };
+      inp.onpointerup = inp.onpointercancel = inp.onlostpointercapture = () => { held = false; el.classList.remove('held'); };
+      inp.oninput = () => { cancelAnimationFrame(glide); const r = inp.value / 1000, v = fromPos(+inp.value); out.textContent = fmtVal(p, v); paint(); if (art) { art.set(r); art.spark(r); } const was = held; held = true; set(v); held = was; };
+      inp.ondblclick = () => { held = false; delete S.fx[key].v[sym]; fxApply(); };
+      refresh = () => { const v = get(), to = toPos(v); out.textContent = fmtVal(p, v); if (held) return; moveTo(to); if (art) art.set(to / 1000); };
     }
     box.appendChild(el); fxCtl.push(refresh);
   }
-  const fxRow = (box, title) => { const r = document.createElement('div'); r.className = 'fx-row'; if (title) r.innerHTML = `<h4>${esc(title)}</h4>`; box.appendChild(r); return r; };
+  const fxRow = (box, n, title) => { const r = document.createElement('div'); r.className = `fx-row n${n}`; if (title) r.innerHTML = `<h4>${esc(title)}</h4>`; box.appendChild(r); return r; };
   const BAND_COL = ['#F2C200', '#E8508A', '#19A7BC', '#8F89FF'], BAND_NAME = ['Low', 'Low mid', 'High mid', 'High'];
   let fxModsReady = {};
   function buildFxControls(mods) {
     fxModsReady = mods;
     const simple = $('fxFixerSimple'), det = $('fxFixerDetail'), verb = $('fxVerbCtl');
-    simple.innerHTML = det.innerHTML = verb.innerHTML = ''; fxCtl.length = 0;
-    let r = fxRow(simple);
+    simple.innerHTML = det.innerHTML = verb.innerHTML = ''; fxCtl.length = 0; FxArt.clear('sound');
+    let r = fxRow(simple, 6);
     fxControl(r, 'fixer', 'sub_amt', 'Weight', 'Deepens and fills out your bass');
     fxControl(r, 'fixer', 'air_amt', 'Air', 'Adds sparkle and air to your highs');
     fxControl(r, 'fixer', 'glue', 'Glue', 'Evens out loud and quiet parts');
     fxControl(r, 'fixer', 'tone', 'Tone', 'Tilts the overall balance', ['Darker', 'Brighter']);
     fxControl(r, 'fixer', 'width', 'Width', 'Spreads the stereo image');
     fxControl(r, 'fixer', 'output', 'Volume', 'Peaks are held under the ceiling');
-    r = fxRow(simple, 'Live tools');
+    r = fxRow(simple, 4, 'Live tools');
     fxControl(r, 'fixer', 'clean', 'Clean', 'Removes rumble, hum and room noise');
     fxControl(r, 'fixer', 'smooth', 'Smooth', 'Softens harsh S sounds');
     fxControl(r, 'fixer', 'level', 'Level', 'Keeps your loudness on target');
     fxControl(r, 'fixer', 'lvl_tgt', 'Level target', 'The loudness Level aims for');
-    r = fxRow(det);
+    r = fxRow(det, 9);
     fxControl(r, 'fixer', 'input', 'Input', 'Gain into the Fixer');
     fxControl(r, 'fixer', 'sub_freq', 'Weight from', 'The bass Weight builds on');
     fxControl(r, 'fixer', 'depth', 'Depth', 'Bass harmonics for small speakers');
@@ -1027,14 +1085,14 @@
       fxControl(col, 'fixer', `b${b}_att`, 'Attack'); fxControl(col, 'fixer', `b${b}_rel`, 'Release');
       fxControl(col, 'fixer', `b${b}_gain`, 'Level'); fxControl(col, 'fixer', `b${b}_width`, 'Width');
     }
-    r = fxRow(det, 'Live tools');
+    r = fxRow(det, 6, 'Live tools');
     fxControl(r, 'fixer', 'lowcut', 'Low cut', 'Takes out rumble below this');
     fxControl(r, 'fixer', 'hum', 'Hum', 'Mains hum to remove');
     fxControl(r, 'fixer', 'gate_thr', 'Gate opens at', 'Quieter than this is room noise');
     fxControl(r, 'fixer', 'gate_rel', 'Gate release', 'How gently the gate closes');
     fxControl(r, 'fixer', 'deess', 'S sounds at', 'Where Smooth listens for S sounds');
     fxControl(r, 'fixer', 'lvl_spd', 'Level speed', 'How fast Level follows the song');
-    r = fxRow(verb);
+    r = fxRow(verb, 6);
     fxControl(r, 'verb', 'mix', 'Mix', 'How much reverb you hear');
     fxControl(r, 'verb', 'length', 'Length', 'How long it rings out');
     fxControl(r, 'verb', 'predelay', 'Pre-delay', 'Gap before it starts');
@@ -1182,6 +1240,11 @@
     const j = S.joins[joinIdx], sp = span(); S.view.start = j.t - sp / 2; viewClamp();
     play(Math.max(0, j.t - 2.5));
   }
+  // how strong the bass, middle and highs are right now (0 to 1), for the controls' pictures
+  let bufC = null;
+  const liveBands = () => { const n = anPost.frequencyBinCount; if (!bufC) bufC = new Uint8Array(n); anPost.getByteFrequencyData(bufC);
+      const avg = (lo, hi) => { const q = ctx.sampleRate / 2 / n, a = Math.floor(lo / q), b = Math.min(n - 1, Math.ceil(hi / q)); let s = 0; for (let i = a; i <= b; i++) s += bufC[i]; return s / (b - a + 1) / 255; };
+      const bass = avg(40, 140), mid = avg(300, 2500), high = avg(5000, 11000); return { bass: bass * bass, mid, high, level: (bass + mid) / 2 }; };
   // ---------- the Sound tab's live spectrum ----------
   let scopeOn = false;
   function fxScope() {
@@ -1203,6 +1266,7 @@
       for (const f of [60, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]) { const x = Math.round(fx(f)) + 0.5; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); g.fillText(f >= 1000 ? f / 1000 + 'k' : String(f), x + 3, H - 4); }
       for (let db = -84; db <= -12; db += 12) { const y = Math.round(dy(db)) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
       const live = playing && anPost;
+      FxArt.frame(now, live ? liveBands() : null);
       $('fxScopeHint').hidden = !!live;
       if (!live) { $('fxChain').classList.remove('live'); return; }
       $('fxChain').classList.add('live');
@@ -1390,7 +1454,22 @@
   function viewClamp() { const sp = span(); S.view.start = Math.max(0, Math.min(S.view.start, S.song.duration - sp)); }
   let raf = 0;
   function loop() { cancelAnimationFrame(raf); const tick = () => { if (!playing) { draw(); return; } follow(); draw(); raf = requestAnimationFrame(tick); }; raf = requestAnimationFrame(tick); }
-  function follow() { const t = now(), sp = span(); if (t > S.view.start + sp * 0.86 || t < S.view.start) S.view.start = t - sp * 0.12; viewClamp(); }
+  // While playing, the playhead runs to FOLLOW of the way across, stays there, and the timeline scrolls under it.
+  // The sound clock moves in small uneven steps, so the picture runs on a smoothed copy of it (smT).
+  const FOLLOW = 0.4; let smT = 0, smAt = 0, holdTo = 0;
+  const shownT = () => playing ? smT : now();
+  const holdView = () => { holdTo = performance.now() + 2500; };   // scrolled by hand: leave the view there for a moment
+  function follow() {
+    const ms = performance.now(), dt = Math.min(0.25, (ms - smAt) / 1000), real = now(), guess = smT + dt * (stretchOn ? rate() : 1); smAt = ms;
+    smT = Math.abs(guess - real) > 0.1 ? real : Math.min(S.song.duration, guess + (real - guess) * 0.08);
+    const sp = span(); let f = (smT - S.view.start) / sp;
+    if (drag || secDrag || scrub || wordDrag || ovDrag || ms < holdTo) return;   // never pull the view from under the mouse
+    if (S.mode === 'move' || S.mode === 'word') { if (f > 0.86 || f < 0) S.view.start = smT - sp * 0.12; viewClamp(); return; }   // picking a spot: keep still, turn the page
+    if (f >= 0 && f <= FOLLOW) return;
+    if (f < 0) f = 0.12; else if (f > 1.5) f = FOLLOW; else f += (FOLLOW - f) * (1 - Math.exp(-dt * 5));
+    const px = sp / Math.max(1, cv.width);   // whole pixels, so the waveform doesn't shimmer
+    S.view.start = Math.round((smT - f * sp) / px) * px; viewClamp();
+  }
 
   function draw() {
     if (!S.song || !S.map || $('editor').hidden) return;
@@ -1446,7 +1525,7 @@
       g.strokeStyle = '#8F89FF'; g.lineWidth = 2 * d; g.strokeRect(xa + d, band + d, xb - xa - 2 * d, H - band - 2 * d);
     }
     // waveform
-    const pk = S.song.peaks, pr = S.song.peakRate;
+    const pk = S.song.peaks, pr = S.song.peakRate, tShown = shownT();
     // the waveform in light: played music in the studio colours, the rest in a soft steel blue
     const top = mid - waveH / 2, bot = mid + waveH / 2;
     const gPlayed = g.createLinearGradient(0, top, 0, bot); gPlayed.addColorStop(0, '#E8508A'); gPlayed.addColorStop(0.5, '#A9A4FF'); gPlayed.addColorStop(1, '#19A7BC');
@@ -1455,7 +1534,7 @@
       const ta = t0 + px / W * sp, tb = t0 + (px + 1) / W * sp;
       let a = Math.floor(ta * pr), b = Math.max(a + 1, Math.floor(tb * pr)), lo = 0, hi = 0;
       for (let k = a; k < b && k < pk.mn.length; k++) { if (k < 0) continue; if (pk.mn[k] < lo) lo = pk.mn[k]; if (pk.mx[k] > hi) hi = pk.mx[k]; }
-      const played = playing || playFrom > 0 ? ta < now() : false;
+      const played = playing || playFrom > 0 ? ta < tShown : false;
       g.fillStyle = played ? gPlayed : gAhead;
       g.fillRect(px, mid - hi * waveH / 2, 1, Math.max(1, (hi - lo) * waveH / 2));
     }
@@ -1550,7 +1629,7 @@
       g.fillStyle = 'rgba(245,215,110,.25)'; g.fillRect(xa, waveTop, Math.max(2 * d, xb - xa), waveH);
       g.strokeStyle = '#F5D76E'; g.lineWidth = 1.5 * d; g.setLineDash([5 * d, 3 * d]); g.strokeRect(xa, waveTop, Math.max(2 * d, xb - xa), waveH); g.setLineDash([]); }
     // playhead, with a handle on top to drag it
-    const tp = now(), xp = x(tp);
+    const tp = shownT(), xp = x(tp);
     if (xp >= 0 && xp <= W) {
       g.shadowColor = 'rgba(169,164,255,.9)'; g.shadowBlur = 12 * d; g.fillStyle = '#fff'; g.fillRect(xp - d, band, 2 * d, H - band); g.shadowBlur = 0;
       g.fillStyle = scrub ? '#F5D76E' : '#fff'; g.beginPath(); g.roundRect(xp - 6 * d, band - 4 * d, 12 * d, 10 * d, 3 * d); g.fill();
@@ -1599,7 +1678,7 @@
     g.restore();
   }
   /** Sparkles from the playhead while the song plays, in the colour of the eight it's in; a burst on every 1. */
-  let sparks = [], sparkT = 0, sparkBeat = -1;
+  let sparks = [], sparkT = 0, sparkBeat = -1, sparkView = 0;
   function sparkles(g, d, xp, W, top, h, t) {
     const nowMs = performance.now(), dt = Math.min(0.05, (nowMs - (sparkT || nowMs)) / 1000); sparkT = nowMs;
     if (!playing) { sparks = []; sparkBeat = -1; return; }
@@ -1612,6 +1691,8 @@
       if (bi !== sparkBeat) { if (sparkBeat >= 0 && S.lay.count[bi] === 1) emit(22, true); else if (sparkBeat >= 0) emit(5, true); sparkBeat = bi; }
     }
     if (sparks.length > 400) sparks.splice(0, sparks.length - 400);
+    // the stars stay with the music as the timeline scrolls
+    const roll = (S.view.start - sparkView) / span() * W; sparkView = S.view.start; if (Math.abs(roll) < W * 0.1) for (const p of sparks) p.x -= roll;
     g.save(); g.globalCompositeOperation = 'lighter';
     sparks = sparks.filter(p => (p.life += dt) < p.max);
     for (const p of sparks) {
@@ -1736,13 +1817,13 @@
   cv.addEventListener('wheel', e => {
     if (!S.map) return; e.preventDefault();
     if (e.ctrlKey || e.metaKey) { zoom(e.deltaY > 0 ? 1 : -1); return; }
-    S.view.start += (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) / cv.clientWidth * span(); viewClamp(); draw();
+    S.view.start += (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) / cv.clientWidth * span(); holdView(); viewClamp(); draw();
   }, { passive: false });
   let ovDrag = false;
   const ovTime = e => { const r = ov.getBoundingClientRect(); return (e.clientX - r.left) / r.width * S.song.duration; };
   ov.addEventListener('mousedown', e => { if (!S.map) return; ovDrag = true; S.view.start = ovTime(e) - span() / 2; viewClamp(); draw(); });
   window.addEventListener('mousemove', e => { if (ovDrag) { S.view.start = ovTime(e) - span() / 2; viewClamp(); draw(); } });
-  window.addEventListener('mouseup', e => { if (ovDrag) { ovDrag = false; if (!playing) seek(Math.max(0, ovTime(e))); } });
+  window.addEventListener('mouseup', e => { if (ovDrag) { ovDrag = false; holdView(); if (!playing) seek(Math.max(0, ovTime(e))); } });
   function zoom(dir) { if (!S.map) return; const c = S.view.start + span() / 2; S.view.zoom = Math.max(0, Math.min(ZOOMS.length - 1, S.view.zoom + dir)); S.view.start = c - span() / 2; refresh(); }
 
   // ---------- buttons, keys, menu, drop ----------
@@ -1760,8 +1841,11 @@
   $('btnUndo').onclick = undo; $('btnRedo').onclick = redo;
   $('fxOne').onclick = fixes.one; $('fxRestart').onclick = fixes.restart; $('fxDouble').onclick = fixes.double;
   $('fxHalf').onclick = fixes.half; $('fxSteady').onclick = fixes.steady; $('fxReset').onclick = fixes.reset;
-  $('musicVol').oninput = e => { audio(); musicGain.gain.value = +e.target.value; };
-  $('clickVol').oninput = e => { audio(); clickGain.gain.value = +e.target.value; };
+  $('musicVol').oninput = e => { audio(); musicGain.gain.value = +e.target.value; barPaint(); };
+  $('clickVol').oninput = e => { audio(); clickGain.gain.value = +e.target.value; barPaint(); };
+  $('chkClick').addEventListener('change', barPaint);
+  for (const id of ['clickVol', 'speed', 'musicVol']) { const el = $(id), box = el.closest('label'), off = () => box.classList.remove('held'); el.addEventListener('pointerdown', () => box.classList.add('held')); for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, off); }
+  barPaint();
   $('btnExport').onclick = exportCounts;
   $('edCut').onclick = edits.cut; $('edMove').onclick = edits.move; $('edRepeat').onclick = edits.repeat; $('edFade').onclick = edits.fade;
   $('edFadeIn').onclick = edits.fadeIn; $('edBlur').onclick = edits.word; $('edLouder').onclick = () => edits.volume(3); $('edQuieter').onclick = () => edits.volume(-3);
