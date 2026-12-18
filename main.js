@@ -376,7 +376,8 @@ ipcMain.handle('app:info', () => ({ version: pkg.version, build: buildInfo(), pl
 
 // Windows: the taskbar takes its icon from the program file and groups by this id, which matches the installer's
 // shortcut (build.appId), so the studio icon shows rather than Electron's own
-if (process.platform === 'win32') app.setAppUserModelId(pkg.build.appId);
+// (written out: electron-builder takes the "build" block out of the packaged package.json)
+if (process.platform === 'win32') app.setAppUserModelId('com.streamingidiot.musiceditor');
 app.whenReady().then(() => {
   serveModelFiles();
   buildMenu(); createWindow();

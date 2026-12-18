@@ -526,6 +526,10 @@ const refDir = path.join(R, 'test', 'ref');
     assert.strictEqual(Edit.setBlur(p, 4, 5, null).blur, undefined, 'uncovered');
     assert(!Edit.isWhole(p, 10));
   });
+  await t('main.js reads nothing from package.json "build" (the installed app\'s package.json has no build block)', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'main.js'), 'utf8');
+    assert(!/pkg\.build\b/.test(src));
+  });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();
