@@ -164,14 +164,16 @@
       <div class="fx-grid">
         <div class="fx-card" id="fxFixer">
           <div class="fx-top"><label class="toggle"><input type="checkbox" id="fxFixerOn"><span><svg><use href="#i-sparkles"/></svg>SI Audio Fixer</span></label>
-            <select id="fxPreset" title="Starting points for different music and speakers"></select></div>
-          <p class="muted fx-desc" id="fxPresetDesc"></p>
-          <div class="fx-sliders" id="fxFixerSliders"></div>
+            <select id="fxPreset" title="The plugin's own presets"></select><span class="muted fx-pdesc" id="fxPresetDesc"></span>
+            <div class="spacer"></div>
+            <div class="seg" id="fxView"><button class="on" data-v="simple">Simple</button><button data-v="detail">Detailed</button></div></div>
+          <div class="fx-body" id="fxFixerSimple"></div>
+          <div class="fx-body" id="fxFixerDetail" hidden></div>
         </div>
         <div class="fx-card" id="fxVerb">
-          <div class="fx-top"><label class="toggle"><input type="checkbox" id="fxVerbOn"><span><svg><use href="#i-waves"/></svg>SI Mid Verb</span></label></div>
-          <p class="muted fx-desc">A little room sound, for dry studio tracks and edits that need smoothing over.</p>
-          <div class="fx-sliders" id="fxVerbSliders"></div>
+          <div class="fx-top"><label class="toggle"><input type="checkbox" id="fxVerbOn"><span><svg><use href="#i-waves"/></svg>SI Mid Verb</span></label>
+            <select id="fxVerbPreset" title="The plugin's own presets"></select><span class="muted fx-pdesc" id="fxVerbPresetDesc"></span></div>
+          <div class="fx-body" id="fxVerbCtl"></div>
         </div>
       </div>
     </div>

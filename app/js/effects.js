@@ -2,7 +2,8 @@
  * WebAssembly modules and run in an AudioWorklet (js/si-module-worklet.js), the same modules the Recital Show Player
  * and SI Class Player use. Heard live while playing, and put into the saved song.
  *
- *  PRESETS, DEFAULTS, fixerVals(f), verbVals(v)   the teacher's simple settings and what they mean to the modules
+ *  PRESETS, valuesOf, applyPreset, presetOf       every plugin setting (the modules describe their own parameters,
+ *                                                 ranges and defaults) and the plugins' own presets
  *  load(getBytes)                                 compile both modules (getBytes(file) gives the .wasm bytes)
  *  chain(ctx, mods, fx)                           live chain: { input, output, apply(fx), reset() }
  *  render(mods, channels, sr, fx)                 the edited song through the effects, offline, as stereo channels
@@ -16,47 +17,70 @@
   const WASI = { wasi_snapshot_preview1: { fd_close: () => 0, fd_seek: () => 0, fd_write: () => 0, proc_exit: () => 0 } };
   const cl = (v, a, b, d) => { v = +v; return isFinite(v) ? Math.max(a, Math.min(b, v)) : d; };
 
-  // Audio Fixer's simple controls (as in SI Class Player): weight, air, depth, glue, tone, width, clean, smooth, level
-  const KEYS = ['weight', 'air', 'depth', 'glue', 'tone', 'width', 'clean', 'smooth', 'level'];
-  const PRESETS = [
-    { id: 'recital', name: 'All-round', desc: 'A bit of everything: fuller bass, a touch of air, even levels', v: [0.2, 0.25, 0.25, 0.5, 0, 1.1, 0.3, 0.2, 0.4] },
-    { id: 'gentle', name: 'Gentle polish', desc: 'Light touch for music that already sounds good', v: [0.1, 0.15, 0.1, 0.3, 0, 1.05, 0.15, 0.1, 0.2] },
-    { id: 'small', name: 'For phones and Bluetooth speakers', desc: 'Depth makes the bass heard on speakers that can\'t go low', v: [0, 0.2, 0.6, 0.55, 0.1, 1, 0.3, 0.25, 0.4] },
-    { id: 'subs', name: 'For a system with a subwoofer', desc: 'Weight\'s sub octave for speakers that reach 40 Hz', v: [0.35, 0.25, 0.1, 0.5, 0, 1.15, 0.3, 0.2, 0.4] },
-    { id: 'gym', name: 'Echoey room', desc: 'Less boom and sizzle to bounce around, narrower, cleaner', v: [0.1, 0.1, 0.25, 0.45, -0.15, 0.85, 0.5, 0.4, 0.4] },
-    { id: 'hiphop', name: 'Hip hop / jazz funk', desc: 'Punchy, heavy bass and tight levels', v: [0.45, 0.3, 0.35, 0.65, 0, 1.1, 0.2, 0.2, 0.5] },
-    { id: 'ballet', name: 'Ballet / lyrical', desc: 'Natural and open: little compression, wide', v: [0.1, 0.2, 0.1, 0.25, 0, 1.2, 0.2, 0.15, 0.3] },
-    { id: 'tap', name: 'Tap / acro', desc: 'Keeps the taps crisp: light compression, more air', v: [0.1, 0.35, 0.15, 0.3, 0.1, 1, 0.2, 0.1, 0.3] },
-    { id: 'old', name: 'Old or dull recordings', desc: 'Brings back the top and bottom of tired tracks', v: [0.25, 0.45, 0.3, 0.6, 0.25, 1.1, 0.45, 0.3, 0.6] }
+  // The plugins' own presets (SI-VST-Plugins UIAudioFixer.cpp / UIMidVerb.cpp), by parameter symbol. As in the
+  // plugin, anything a preset doesn't list goes back to its default, and Input and Volume (output) are left alone.
+  const FIXER_PRESETS = [
+    { id: 'podcast', name: 'Podcast Master', desc: 'clear voices, -16 LUFS', v: { glue: 60, tone: 5, width: 90, clean: 30, smooth: 40, level: 60, lvl_tgt: 1 } },
+    { id: 'livestream', name: 'Livestream Mix', desc: 'music + talk, -14 LUFS', v: { glue: 55, width: 125, sub_amt: 20, air_amt: 15, level: 50, lvl_tgt: 0 } },
+    { id: 'youtube', name: 'YouTube Loud', desc: 'punchy and bright', v: { glue: 75, sub_amt: 25, air_amt: 25, tone: 10, width: 115, level: 70, lvl_tgt: 0, ceiling: -1 } },
+    { id: 'livevoice', name: 'Live Voice', desc: 'mic on air, -18 LUFS', v: { glue: 60, width: 70, clean: 50, smooth: 50, level: 60, lvl_tgt: 2 } },
+    { id: 'gentle', name: 'Gentle Music Master', desc: 'light glue and air', v: { glue: 45, width: 110, air_amt: 10, ceiling: -1 } },
+    { id: 'bass', name: 'Bass Boost', desc: 'deeper, fuller lows', v: { sub_amt: 45, glue: 55, tone: -15 } },
+    { id: 'bright', name: 'Bright and Airy', desc: 'sparkle on top', v: { air_amt: 45, tone: 25, width: 120 } },
+    { id: 'broadcast', name: 'Broadcast -23', desc: 'EBU R128 TV level', v: { glue: 55, level: 70, lvl_tgt: 3, ceiling: -1 } },
+    { id: 'lofi', name: 'Lo-fi Warm', desc: 'dark, narrow, squeezed', v: { tone: -40, width: 60, glue: 65 } },
+    { id: 'aisong', name: 'AI Song Polish', desc: 'Suno-style track, -14 LUFS', v: { glue: 50, tone: -8, smooth: 35, width: 105, level: 55, lvl_tgt: 0, ceiling: -1 } },
+    { id: 'fresh', name: 'Start Fresh', desc: 'back to defaults', v: {} },
   ];
-  const presetVals = p => Object.fromEntries(KEYS.map((k, i) => [k, p.v[i]]));
-  const DEFAULTS = () => ({ fixer: { on: false, preset: 'recital', ...presetVals(PRESETS[0]) }, verb: { on: false, mix: 0.12, length: 1.4 } });
-  /** Fill in anything missing (older cache entries, hand edits). */
+  const VERB_PRESETS = [
+    { id: 'plate', name: 'Vocal Plate', desc: 'bright, keeps words clear', v: { mix: 22, length: 1.4, predelay: 30, lowcut: 300, highcut: 7000, width: 110 } },
+    { id: 'small', name: 'Small Room', desc: 'podcasts and streams', v: { mix: 15, length: 0.6, predelay: 8, lowcut: 250, highcut: 5000, width: 90 } },
+    { id: 'booth', name: 'Studio Booth', desc: 'just a touch of air', v: { mix: 10, length: 0.4, predelay: 5, lowcut: 350, highcut: 6000, width: 70 } },
+    { id: 'hall', name: 'Warm Hall', desc: 'soft tail for singing', v: { mix: 28, length: 3.0, predelay: 45, lowcut: 200, highcut: 3500, width: 120 } },
+    { id: 'cathedral', name: 'Big Cathedral', desc: 'long and wide', v: { mix: 35, length: 7.0, predelay: 70, lowcut: 150, highcut: 4500, width: 150 } },
+    { id: 'drums', name: 'Drum Room', desc: 'short, punchy, no boom', v: { mix: 20, length: 0.8, predelay: 10, lowcut: 500, highcut: 8000, width: 100 } },
+    { id: 'phone', name: 'Telephone Space', desc: 'narrow and lo-fi', v: { mix: 30, length: 1.2, predelay: 20, lowcut: 900, highcut: 2500, width: 60 } },
+    { id: 'ambient', name: 'Ambient Pad', desc: 'long, dark music bed', v: { mix: 40, length: 9.0, predelay: 100, lowcut: 250, highcut: 3000, width: 140 } },
+    { id: 'fresh', name: 'Start Fresh', desc: 'back to defaults', v: {} },
+  ];
+  const PRESETS = { fixer: FIXER_PRESETS, verb: VERB_PRESETS };
+  const KEEP = { fixer: ['input', 'output'], verb: [] };
+
+  // Settings per song: { fixer: { on, v }, verb: { on, v } }, v = the values the teacher changed from the
+  // plugin's defaults (by parameter symbol); everything else is the plugin's own default.
+  const DEFAULTS = () => ({ fixer: { on: false, v: {} }, verb: { on: false, v: {} } });
   function tidy(fx) {
     const d = DEFAULTS(); fx = fx || {};
-    return { fixer: { ...d.fixer, ...(fx.fixer || {}) }, verb: { ...d.verb, ...(fx.verb || {}) } };
+    const one = (k, x) => {
+      x = x || {};
+      // settings saved by 0.7-0.8 (simple 0-1 sliders) don't carry over: back to the plugin's defaults
+      return { on: !!x.on, v: x.v && typeof x.v === 'object' ? { ...x.v } : {} };
+    };
+    return { fixer: one('fixer', fx.fixer || d.fixer), verb: one('verb', fx.verb || d.verb) };
   }
   const anyOn = fx => !!fx && (fx.fixer.on || fx.verb.on);
-  const presetOf = f => (PRESETS.find(p => KEYS.every(k => Math.abs((+f[k] || 0) - presetVals(p)[k]) < 0.006)) || {}).id || '';
-
-  // Mapped as the Recital Show Player does (engine.js applyFx): Glue, Tone and Width scale the four bands; the
-  // plugin's own limiter stays off because the app's limiter comes last.
-  const BANDS = [{ thr: -24, ratio: 2.5, att: 30, rel: 300, w: 1 }, { thr: -22, ratio: 2.5, att: 15, rel: 200, w: 1 },
-    { thr: -22, ratio: 2.5, att: 8, rel: 150, w: 1.15 }, { thr: -24, ratio: 2.5, att: 4, rel: 120, w: 1.3 }];
-  function fixerVals(f) {
-    const v = { input: 0, output: 0, limiter: 0, ceiling: 0,
-      glue: cl(f.glue, 0, 1, 0.5) * 100, tone: cl(f.tone, -1, 1, 0) * 100, width: cl(f.width, 0, 2, 1) * 100,
-      sub_amt: cl(f.weight, 0, 1, 0) * 100, sub_freq: 120, depth: cl(f.depth, 0, 1, 0) * 100,
-      air_amt: cl(f.air, 0, 1, 0) * 100, air_freq: 5000, xover1: 120, xover2: 1000, xover3: 6000,
-      clean: cl(f.clean, 0, 1, 0) * 100, smooth: cl(f.smooth, 0, 1, 0) * 100, level: cl(f.level, 0, 1, 0) * 100,
-      lowcut: 80, hum: 0, gate_thr: -50, gate_rel: 150, deess: 6500, lvl_tgt: 1, lvl_spd: 3 };
-    BANDS.forEach((b, i) => {
-      const n = i + 1;
-      Object.assign(v, { [`b${n}_thr`]: b.thr, [`b${n}_ratio`]: b.ratio, [`b${n}_att`]: b.att, [`b${n}_rel`]: b.rel, [`b${n}_gain`]: 0, [`b${n}_width`]: (i === 0 ? 1 : b.w) * 100 });
-    });
-    return v;
+  /** Every setting of a module: its defaults with the teacher's changes on top. */
+  const valuesOf = (mod, part) => {
+    const out = {};
+    for (const p of mod.params) if (!(p.flags & 4)) out[p.symbol] = p.symbol in (part.v || {}) ? part.v[p.symbol] : p.def;
+    return out;
+  };
+  /** A preset as the plugin applies it: listed values, everything else back to default, Input and Volume kept. */
+  function applyPreset(key, part, id) {
+    const pr = PRESETS[key].find(p => p.id === id); if (!pr) return part;
+    const v = { ...pr.v };
+    for (const k of KEEP[key]) if (part.v && k in part.v) v[k] = part.v[k];
+    return { ...part, on: true, v };
   }
-  const verbVals = r => ({ mix: cl(r.mix, 0, 1, 0.15) * 100, length: cl(r.length, 0.3, 10, 1.6), predelay: 20, lowcut: 300, highcut: 5000, width: 100 });
+  /** Which preset the settings match (ignoring Input and Volume), or ''. */
+  function presetOf(key, mod, part) {
+    const cur = valuesOf(mod, part);
+    for (const pr of PRESETS[key]) {
+      const want = valuesOf(mod, { v: pr.v });
+      if (mod.params.every(p => (p.flags & 4) || KEEP[key].includes(p.symbol) || Math.abs(cur[p.symbol] - want[p.symbol]) < 1e-4)) return pr.id;
+    }
+    return '';
+  }
 
   async function load(getBytes) {
     const out = {};
@@ -67,9 +91,15 @@
       const str = p => { const b = new Uint8Array(e.memory.buffer); let s = ''; while (b[p]) s += String.fromCharCode(b[p++]); return s; };
       if (e.si_abi() !== 1) throw new Error(`${m.file}: unknown module interface ${e.si_abi()}`);
       const id = str(e.si_id()); if (id !== m.id) throw new Error(`${m.file} is ${id}, expected ${m.id}`);
-      const sym = {};
-      for (let i = 0, n = e.si_param_count(); i < n; i++) sym[str(e.si_param_symbol(i))] = i;
-      out[key] = { module, sym, name: str(e.si_name()), version: str(e.si_version()) };
+      const sym = {}, params = [];
+      for (let i = 0, n = e.si_param_count(); i < n; i++) {
+        const p = { index: i, symbol: str(e.si_param_symbol(i)), name: str(e.si_param_name(i)), unit: str(e.si_param_unit(i)),
+          min: e.si_param_min(i), max: e.si_param_max(i), def: e.si_param_def(i), flags: e.si_param_flags(i) };
+        // the modules report in single precision: round the ranges back to what the plugin declares
+        for (const k of ['min', 'max', 'def']) p[k] = Math.round(p[k] * 1e5) / 1e5;
+        sym[p.symbol] = i; params.push(p);
+      }
+      out[key] = { module, sym, params, name: str(e.si_name()), version: str(e.si_version()) };
     }
     return out;
   }
@@ -97,7 +127,7 @@
     await addWorklet(ctx, url);
     fx = tidy(fx);
     const input = ctx.createGain(), output = ctx.createGain(), lim = limiter(ctx);
-    const fixer = node(ctx, mods.fixer, fixerVals(fx.fixer), !fx.fixer.on), verb = node(ctx, mods.verb, verbVals(fx.verb), !fx.verb.on);
+    const fixer = node(ctx, mods.fixer, valuesOf(mods.fixer, fx.fixer), !fx.fixer.on), verb = node(ctx, mods.verb, valuesOf(mods.verb, fx.verb), !fx.verb.on);
     input.connect(fixer); fixer.connect(verb);
     let limOn = null;
     const route = on => {
@@ -108,14 +138,20 @@
     let compare = false, cur = fx;
     const apply = (next, cmp = compare) => {
       cur = tidy(next); compare = cmp;
-      fixer.port.postMessage({ set: params(mods.fixer, fixerVals(cur.fixer)), bypass: compare || !cur.fixer.on });
-      verb.port.postMessage({ set: params(mods.verb, verbVals(cur.verb)), bypass: compare || !cur.verb.on });
-      route(!compare && anyOn(cur));
+      fixer.port.postMessage({ set: params(mods.fixer, valuesOf(mods.fixer, cur.fixer)), bypass: compare || !cur.fixer.on });
+      verb.port.postMessage({ set: params(mods.verb, valuesOf(mods.verb, cur.verb)), bypass: compare || !cur.verb.on });
+      // the Audio Fixer has its own limiter; a safety limiter is only needed for Mid Verb on its own
+      route(!compare && cur.verb.on && !cur.fixer.on);
     };
-    route(anyOn(fx));
-    const errors = [];
-    for (const n of [fixer, verb]) n.port.onmessage = ev => { if (ev.data && ev.data.error) errors.push(ev.data.error); };
-    return { input, output, apply, compare: on => apply(cur, on), reset: () => { fixer.port.postMessage({ reset: true }); verb.port.postMessage({ reset: true }); }, errors };
+    route(fx.verb.on && !fx.fixer.on);
+    const errors = [], meters = {};
+    const listen = (n, mod) => { n.port.onmessage = ev => {
+      const m = ev.data || {};
+      if (m.error) errors.push(m.error);
+      if (m.meters) for (const [i, v] of m.meters) meters[mod.params[i].symbol] = v;
+    }; };
+    listen(fixer, mods.fixer); listen(verb, mods.verb);
+    return { input, output, apply, meters, compare: on => apply(cur, on), reset: () => { fixer.port.postMessage({ reset: true }); verb.port.postMessage({ reset: true }); }, errors };
   }
 
   /** Look-ahead peak limiter for the saved song: nothing goes over -1 dB, gain comes down over 5 ms before a peak
@@ -152,17 +188,17 @@
   /** The song through the effects, offline at its own rate. Adds the reverb's ring-out (up to its length) at the end. */
   async function render(mods, channels, sr, fx, url) {
     fx = tidy(fx);
-    const tail = fx.verb.on ? Math.round(Math.min(fx.verb.length, 4) * sr) : 0, n = channels[0].length + tail;
+    const tail = fx.verb.on ? Math.round(Math.min(valuesOf(mods.verb, fx.verb).length, 4) * sr) : 0, n = channels[0].length + tail;
     const off = new OfflineAudioContext(2, n, sr);
     await off.audioWorklet.addModule(url);
     const b = off.createBuffer(channels.length, channels[0].length, sr);
     channels.forEach((c, i) => b.copyToChannel(c, i));
     const s = off.createBufferSource(); s.buffer = b;
-    const fixer = node(off, mods.fixer, fixerVals(fx.fixer), !fx.fixer.on), verb = node(off, mods.verb, verbVals(fx.verb), !fx.verb.on);
+    const fixer = node(off, mods.fixer, valuesOf(mods.fixer, fx.fixer), !fx.fixer.on), verb = node(off, mods.verb, valuesOf(mods.verb, fx.verb), !fx.verb.on);
     s.connect(fixer); fixer.connect(verb); verb.connect(off.destination);
     s.start();
     const r = await off.startRendering();
-    const out = limit([r.getChannelData(0), r.getChannelData(1)], sr);
+    const out = limit([r.getChannelData(0), r.getChannelData(1)], sr, -0.1); // a last safety net: the Fixer's own limiter does the work
     // trim the ring-out once it has died away (below -70 dB), with a short fade so it doesn't click
     if (tail) {
       let end = channels[0].length;
@@ -174,5 +210,5 @@
     return out;
   }
 
-  return { limit, KEYS, PRESETS, DEFAULTS, presetVals, presetOf, tidy, anyOn, fixerVals, verbVals, load, chain, render };
+  return { limit, PRESETS, FIXER_PRESETS, VERB_PRESETS, DEFAULTS, tidy, anyOn, valuesOf, applyPreset, presetOf, load, chain, render };
 }));

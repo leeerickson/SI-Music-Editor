@@ -164,21 +164,32 @@ main{flex:1; min-height:0; overflow:auto; position:relative}
 .find-alt{margin-top:8px; font-size:12px; color:var(--muted)}
 .find-alt button{margin:0 4px}
 
-/* Polish the sound */
+/* Polish the sound: the plugins' own controls */
 .fxp .panel-head .muted{margin-right:10px}
-.fx-grid{display:grid; grid-template-columns:3fr 2fr; gap:12px}
+.fx-grid{display:grid; gap:12px}
 .fx-card{border:1px solid var(--line); border-radius:10px; padding:12px 14px}
-.fx-card.off .fx-sliders{opacity:.45}
+.fx-card.off .fx-body{opacity:.5}
 .fx-top{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
 .fx-top select{padding:6px 9px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:inherit; font-size:13px}
-.fx-desc{margin:8px 0 10px; font-size:12px; min-height:1em}
-.fx-sliders{display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px 18px}
-.fx-sl{display:grid; grid-template-columns:62px 1fr 40px; align-items:center; gap:8px; font-size:13px}
-.fx-sl input{width:100%}
-.fx-sl output{font-size:12px; color:var(--muted); text-align:right}
-#fxCompare.held{border-color:var(--accent); background:rgba(143,137,255,.14)}
-@media (max-width:1100px){.fx-grid{grid-template-columns:1fr}}
-
+.fx-pdesc{font-size:12px}
+.seg{display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden}
+.seg button{border:0; background:none; color:var(--muted); padding:5px 12px; font-size:12px; cursor:pointer}
+.seg button.on{background:rgba(143,137,255,.18); color:#fff}
+.fx-body{margin-top:12px}
+.fx-row{display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr)); gap:8px 24px; margin-bottom:12px}
+.fx-row h4,.fx-band h4{grid-column:1/-1; margin:2px 0 0; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); font-weight:700}
+.fx-sl{display:grid; grid-template-columns:100px 1fr 70px; align-items:center; gap:8px; font-size:13px}
+.fx-sl input[type=range]{width:100%}
+.fx-sl output{font-size:12px; color:var(--muted); text-align:right; font-variant-numeric:tabular-nums}
+.fx-sl select{padding:3px 6px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:inherit; font-size:12px}
+.fx-sl.big{grid-template-columns:92px 1fr 64px; font-weight:600}
+.fx-sl .ends{display:flex; justify-content:space-between; font-size:10.5px; color:var(--muted); grid-column:2; margin-top:-6px}
+.fx-bands{display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:12px}
+.fx-band{border:1px solid var(--line); border-radius:8px; padding:8px 10px; display:grid; gap:6px; border-top:3px solid var(--bc)}
+.fx-band .fx-sl{grid-template-columns:70px 1fr 56px}
+.fx-gr{height:6px; border-radius:3px; background:#1e2433; overflow:hidden}
+.fx-gr i{display:block; height:100%; width:0; background:var(--bc); transition:width .1s}
+@media (max-width:1150px){.fx-bands{grid-template-columns:repeat(2,1fr)}}
 /* Lyrics */
 .lyrp .panel-head .muted{margin-left:10px}
 .lyr-info:empty{display:none}

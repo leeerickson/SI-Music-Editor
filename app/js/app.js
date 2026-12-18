@@ -457,40 +457,129 @@
 
   function fxApply(store = true) {
     if (!S.fx) return;
-    S.fx.fixer.preset = Effects.presetOf(S.fx.fixer);
     if (fxLive) fxLive.apply(S.fx);
     if (store) save();
     fxShow();
   }
-  const fxSliders = [];
-  function fxSlider(box, label, title, min, max, step, get, set, fmt = v => Math.round(v * 100)) {
-    const el = document.createElement('label'); el.className = 'fx-sl'; el.title = title;
-    el.innerHTML = `<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}"><output></output>`;
-    const inp = el.querySelector('input'), out = el.querySelector('output');
-    const refresh = () => { if (!S.fx) return; inp.value = get(); out.textContent = fmt(+inp.value); };
-    inp.oninput = () => { set(+inp.value); out.textContent = fmt(+inp.value); fxApply(); };
-    box.appendChild(el); fxSliders.push(refresh);
+  // Controls built from the modules' own descriptions (name, unit, range, default), laid out as in the plugins:
+  // the Audio Fixer's simple view (Weight, Air, Glue, Tone, Width, Volume; Clean, Smooth, Level) and its detailed
+  // view (every band and tool), and Mid Verb's six knobs. Double-click a slider to put it back to its default.
+  const fxCtl = [];
+  const fmtVal = (p, v) => {
+    if (p.flags & 8) return '';
+    if (p.unit === 'dB') return `${v > 0.05 ? '+' : ''}${v.toFixed(1)} dB`;
+    if (p.unit === 'Hz') return v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)} kHz` : `${Math.round(v)} Hz`;
+    if (p.unit === 'ms') return `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`;
+    if (p.unit === '%') return `${Math.round(v)}%`;
+    if (p.unit === ':1') return `${v.toFixed(1)}:1`;
+    if (p.unit === 's') return `${v.toFixed(1)} s`;
+    return `${v > 0.5 ? '+' : ''}${Math.round(v)}`;
+  };
+  const ENUMS = { hum: ['Off', '50 Hz', '60 Hz'], lvl_tgt: ['-14 LUFS', '-16 LUFS', '-18 LUFS', '-23 LUFS'] };
+  function fxControl(box, key, sym, label, hint, ends) {
+    const mod = fxMods && fxModsReady[key]; if (!mod) return;
+    const p = mod.params[mod.sym[sym]]; if (!p) return;
+    const el = document.createElement('label'); el.className = 'fx-sl'; el.title = hint || p.name; el.dataset.sym = sym;
+    const log = (p.flags & 1) && p.min > 0;
+    const toPos = v => log ? Math.log(v / p.min) / Math.log(p.max / p.min) * 1000 : (v - p.min) / (p.max - p.min) * 1000;
+    const fromPos = x => { const r = x / 1000; let v = log ? p.min * Math.pow(p.max / p.min, r) : p.min + r * (p.max - p.min);
+      const st = p.unit === 'Hz' || p.unit === '%' || (p.unit === 'ms' && v >= 10) || p.unit === '' ? 1 : 0.1; return Math.round(v / st) * st; };
+    const get = () => { const v = S.fx[key].v; return sym in v ? v[sym] : p.def; };
+    const set = v => { S.fx[key].v[sym] = v; S.fx[key].on = true; fxApply(); };
+    let refresh;
+    if (p.flags & 8 || p.flags & 2) {
+      const opts = ENUMS[sym] || ['Off', 'On'];
+      el.innerHTML = `<span>${esc(label)}</span><select>${opts.map((o, i) => `<option value="${i}">${esc(o)}</option>`).join('')}</select><output></output>`;
+      const sel = el.querySelector('select'); sel.onchange = () => set(+sel.value);
+      refresh = () => { sel.value = String(Math.round(get())); };
+    } else {
+      el.innerHTML = `<span>${esc(label)}</span><input type="range" min="0" max="1000" step="1"><output></output>${ends ? `<div class="ends"><span>${ends[0]}</span><span>${ends[1]}</span></div>` : ''}`;
+      const inp = el.querySelector('input'), out = el.querySelector('output');
+      inp.oninput = () => { const v = fromPos(+inp.value); out.textContent = fmtVal(p, v); set(v); };
+      inp.ondblclick = () => { delete S.fx[key].v[sym]; fxApply(); };
+      refresh = () => { const v = get(); inp.value = toPos(v); out.textContent = fmtVal(p, v); };
+    }
+    box.appendChild(el); fxCtl.push(refresh);
   }
-  const FIXER_SL = [['weight', 'Weight', 'Deeper bass: an octave below plus its harmonics'], ['depth', 'Depth', 'Bass you can hear on small speakers'],
-    ['air', 'Air', 'Sparkle and clarity on top'], ['glue', 'Glue', 'Evens out loud and quiet parts'],
-    ['clean', 'Clean', 'Takes out rumble, hum and hiss'], ['level', 'Level', 'Keeps the song at an even loudness']];
-  for (const [k, label, title] of FIXER_SL) fxSlider($('fxFixerSliders'), label, title, 0, 1, 0.01, () => S.fx.fixer[k], v => { S.fx.fixer[k] = v; S.fx.fixer.on = true; });
-  fxSlider($('fxVerbSliders'), 'Amount', 'How much room sound is added', 0, 0.5, 0.01, () => S.fx.verb.mix, v => { S.fx.verb.mix = v; S.fx.verb.on = true; });
-  fxSlider($('fxVerbSliders'), 'Length', 'How long the room sound rings on', 0.5, 4, 0.1, () => S.fx.verb.length, v => { S.fx.verb.length = v; S.fx.verb.on = true; }, v => `${v.toFixed(1)} s`);
-  $('fxPreset').innerHTML = '<option value="">Your own settings</option>' + Effects.PRESETS.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  const fxRow = (box, title) => { const r = document.createElement('div'); r.className = 'fx-row'; if (title) r.innerHTML = `<h4>${esc(title)}</h4>`; box.appendChild(r); return r; };
+  const BAND_COL = ['#F2C200', '#E8508A', '#19A7BC', '#8F89FF'], BAND_NAME = ['Low', 'Low mid', 'High mid', 'High'];
+  let fxModsReady = {};
+  function buildFxControls(mods) {
+    fxModsReady = mods;
+    const simple = $('fxFixerSimple'), det = $('fxFixerDetail'), verb = $('fxVerbCtl');
+    simple.innerHTML = det.innerHTML = verb.innerHTML = ''; fxCtl.length = 0;
+    let r = fxRow(simple);
+    fxControl(r, 'fixer', 'sub_amt', 'Weight', 'Deepens and fills out your bass');
+    fxControl(r, 'fixer', 'air_amt', 'Air', 'Adds sparkle and air to your highs');
+    fxControl(r, 'fixer', 'glue', 'Glue', 'Evens out loud and quiet parts');
+    fxControl(r, 'fixer', 'tone', 'Tone', 'Tilts the overall balance', ['Darker', 'Brighter']);
+    fxControl(r, 'fixer', 'width', 'Width', 'Spreads the stereo image');
+    fxControl(r, 'fixer', 'output', 'Volume', 'Peaks are held under the ceiling');
+    r = fxRow(simple, 'Live tools');
+    fxControl(r, 'fixer', 'clean', 'Clean', 'Removes rumble, hum and room noise');
+    fxControl(r, 'fixer', 'smooth', 'Smooth', 'Softens harsh S sounds');
+    fxControl(r, 'fixer', 'level', 'Level', 'Keeps your loudness on target');
+    fxControl(r, 'fixer', 'lvl_tgt', 'Level target', 'The loudness Level aims for');
+    r = fxRow(det);
+    fxControl(r, 'fixer', 'input', 'Input', 'Gain into the Fixer');
+    fxControl(r, 'fixer', 'sub_freq', 'Weight from', 'The bass Weight builds on');
+    fxControl(r, 'fixer', 'depth', 'Depth', 'Bass harmonics for small speakers');
+    fxControl(r, 'fixer', 'air_freq', 'Air from', 'The highs Air builds on');
+    fxControl(r, 'fixer', 'xover1', 'Split 1', 'Between the low and low-mid bands');
+    fxControl(r, 'fixer', 'xover2', 'Split 2', 'Between the low-mid and high-mid bands');
+    fxControl(r, 'fixer', 'xover3', 'Split 3', 'Between the high-mid and high bands');
+    fxControl(r, 'fixer', 'ceiling', 'Ceiling', 'Peaks never go above this');
+    fxControl(r, 'fixer', 'limiter', 'Limiter', 'The Fixer\'s own peak limiter');
+    const bands = document.createElement('div'); bands.className = 'fx-bands'; det.appendChild(bands);
+    for (let b = 1; b <= 4; b++) {
+      const col = document.createElement('div'); col.className = 'fx-band'; col.style.setProperty('--bc', BAND_COL[b - 1]);
+      col.innerHTML = `<h4>${BAND_NAME[b - 1]}</h4><div class="fx-gr" title="How much this band is being turned down right now"><i data-gr="gr${b}"></i></div>`;
+      bands.appendChild(col);
+      fxControl(col, 'fixer', `b${b}_thr`, 'Threshold'); fxControl(col, 'fixer', `b${b}_ratio`, 'Ratio');
+      fxControl(col, 'fixer', `b${b}_att`, 'Attack'); fxControl(col, 'fixer', `b${b}_rel`, 'Release');
+      fxControl(col, 'fixer', `b${b}_gain`, 'Level'); fxControl(col, 'fixer', `b${b}_width`, 'Width');
+    }
+    r = fxRow(det, 'Live tools');
+    fxControl(r, 'fixer', 'lowcut', 'Low cut', 'Takes out rumble below this');
+    fxControl(r, 'fixer', 'hum', 'Hum', 'Mains hum to remove');
+    fxControl(r, 'fixer', 'gate_thr', 'Gate opens at', 'Quieter than this is room noise');
+    fxControl(r, 'fixer', 'gate_rel', 'Gate release', 'How gently the gate closes');
+    fxControl(r, 'fixer', 'deess', 'S sounds at', 'Where Smooth listens for S sounds');
+    fxControl(r, 'fixer', 'lvl_spd', 'Level speed', 'How fast Level follows the song');
+    r = fxRow(verb);
+    fxControl(r, 'verb', 'mix', 'Mix', 'How much reverb you hear');
+    fxControl(r, 'verb', 'length', 'Length', 'How long it rings out');
+    fxControl(r, 'verb', 'predelay', 'Pre-delay', 'Gap before it starts');
+    fxControl(r, 'verb', 'width', 'Width', 'Stereo spread of the reverb');
+    fxControl(r, 'verb', 'lowcut', 'Low cut', 'Keeps the bass out of the reverb');
+    fxControl(r, 'verb', 'highcut', 'High cut', 'Darker or brighter reverb');
+    $('fxPreset').innerHTML = '<option value="">Your own settings</option>' + Effects.FIXER_PRESETS.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+    $('fxVerbPreset').innerHTML = '<option value="">Your own settings</option>' + Effects.VERB_PRESETS.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+    fxShow();
+  }
   function fxShow() {
     if (!S.fx) return;
     $('fxFixerOn').checked = S.fx.fixer.on; $('fxVerbOn').checked = S.fx.verb.on;
     $('fxFixer').classList.toggle('off', !S.fx.fixer.on); $('fxVerb').classList.toggle('off', !S.fx.verb.on);
-    $('fxPreset').value = S.fx.fixer.preset || '';
-    const p = Effects.PRESETS.find(q => q.id === S.fx.fixer.preset);
-    $('fxPresetDesc').textContent = p ? p.desc : 'Your own mix of the settings below.';
-    fxSliders.forEach(f => f());
+    if (fxModsReady.fixer) {
+      for (const [key, sel, desc, list] of [['fixer', 'fxPreset', 'fxPresetDesc', Effects.FIXER_PRESETS], ['verb', 'fxVerbPreset', 'fxVerbPresetDesc', Effects.VERB_PRESETS]]) {
+        const id = Effects.presetOf(key, fxModsReady[key], S.fx[key]), pr = list.find(q => q.id === id);
+        $(sel).value = id; $(desc).textContent = pr ? pr.desc : '';
+      }
+    }
+    fxCtl.forEach(f => f());
     $('fxInfo').innerHTML = fxError ? `<b>The effects couldn't start:</b> ${esc(fxError)}` : Effects.anyOn(S.fx) ? 'On: heard while playing, and put into the saved song.' : 'Off: the saved song is the music as it is.';
   }
+  setInterval(() => { // gain reduction per band, while playing
+    if (!playing || !fxLive || $('fxFixerDetail').hidden) return;
+    document.querySelectorAll('[data-gr]').forEach(i => { i.style.width = `${Math.min(100, (fxLive.meters[i.dataset.gr] || 0) / 12 * 100)}%`; });
+  }, 100);
+  $('fxView').onclick = e => { const b = e.target.closest('button'); if (!b) return; const d = b.dataset.v === 'detail';
+    $('fxFixerSimple').hidden = d; $('fxFixerDetail').hidden = !d; [...$('fxView').children].forEach(x => x.classList.toggle('on', x === b)); };
   $('fxFixerOn').onchange = e => { S.fx.fixer.on = e.target.checked; fxApply(); };
   $('fxVerbOn').onchange = e => { S.fx.verb.on = e.target.checked; fxApply(); };
-  $('fxPreset').onchange = e => { const p = Effects.PRESETS.find(q => q.id === e.target.value); if (!p) return; Object.assign(S.fx.fixer, Effects.presetVals(p), { on: true }); fxApply(); };
+  $('fxPreset').onchange = e => { if (!e.target.value) return fxShow(); S.fx.fixer = Effects.applyPreset('fixer', S.fx.fixer, e.target.value); fxApply(); };
+  $('fxVerbPreset').onchange = e => { if (!e.target.value) return fxShow(); S.fx.verb = Effects.applyPreset('verb', S.fx.verb, e.target.value); fxApply(); };
   const cmp = on => { $('fxCompare').classList.toggle('held', on); if (fxLive) fxLive.compare(on); };
   $('fxCompare').onpointerdown = e => { e.preventDefault(); $('fxCompare').setPointerCapture(e.pointerId); cmp(true); };
   $('fxCompare').onpointerup = $('fxCompare').onpointercancel = () => cmp(false);
@@ -906,7 +995,7 @@
   // start-up: load the effect modules while the splash screen shows, then tell the main process the editor is ready
   (async () => {
     api.bootStep('effects');
-    try { await fxModules(); } catch (e) { fxError = e.message; }
+    try { buildFxControls(await fxModules()); } catch (e) { fxError = e.message; }
     api.bootDone();
   })();
   const drop = $('drop');

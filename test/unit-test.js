@@ -247,11 +247,21 @@ const refDir = path.join(R, 'test', 'ref');
   await t('effects: Audio Fixer and Mid Verb modules load, take the settings and change the sound', async () => {
     const Effects = require(path.join(R, 'app', 'js', 'effects.js'));
     const mods = await Effects.load(f => fs.readFileSync(path.join(R, 'app', 'modules', f)));
-    assert.strictEqual(mods.fixer.sym.glue != null && mods.verb.sym.mix != null, true, 'parameters by name');
-    for (const p of Effects.PRESETS) for (const k of Object.keys(Effects.fixerVals(Effects.presetVals(p)))) assert(k in mods.fixer.sym, 'Audio Fixer has no ' + k);
-    for (const k of Object.keys(Effects.verbVals({}))) assert(k in mods.verb.sym, 'Mid Verb has no ' + k);
-    assert.strictEqual(Effects.presetOf(Effects.presetVals(Effects.PRESETS[3])), Effects.PRESETS[3].id);
-    assert.strictEqual(Effects.tidy({ verb: { on: true } }).fixer.on, false);
+    assert.strictEqual(mods.fixer.params.length, 63); assert.strictEqual(mods.verb.params.length, 7);
+    for (const p of Effects.FIXER_PRESETS) for (const k of Object.keys(p.v)) assert(k in mods.fixer.sym, 'Audio Fixer has no ' + k);
+    for (const p of Effects.VERB_PRESETS) for (const k of Object.keys(p.v)) assert(k in mods.verb.sym, 'Mid Verb has no ' + k);
+    // the plugin's own defaults, untouched
+    const dv = Effects.valuesOf(mods.fixer, { v: {} });
+    assert.deepStrictEqual([dv.glue, dv.b1_thr, dv.ceiling, dv.limiter, dv.hum, dv.lowcut, dv.b4_width], [50, -20, -0.3, 1, 2, 80, 130]);
+    assert.strictEqual(Effects.presetOf('fixer', mods.fixer, { v: {} }), 'fresh');
+    // a preset as the plugin applies it: unlisted settings back to default, Input and Volume kept
+    let part = { on: false, v: { output: -3, b2_ratio: 6, glue: 10 } };
+    part = Effects.applyPreset('fixer', part, 'youtube');
+    const y = Effects.valuesOf(mods.fixer, part);
+    assert.deepStrictEqual([part.on, y.glue, y.ceiling, y.output, y.b2_ratio], [true, 75, -1, -3, 2]);
+    assert.strictEqual(Effects.presetOf('fixer', mods.fixer, part), 'youtube');
+    assert.strictEqual(Effects.presetOf('verb', mods.verb, Effects.applyPreset('verb', { v: {} }, 'hall')), 'hall');
+    assert.deepStrictEqual(Effects.tidy({ fixer: { on: true, weight: 0.2, glue: 0.5 } }).fixer, { on: true, v: {} }, 'old settings start from the defaults');
     // run each module as the worklet does: 128 samples at a time
     const WASI = { wasi_snapshot_preview1: { fd_close: () => 0, fd_seek: () => 0, fd_write: () => 0, proc_exit: () => 0 } };
     const sr = 44100, n = 128 * 690, x = new Float32Array(n);
@@ -267,7 +277,7 @@ const refDir = path.join(R, 'test', 'ref');
       }
       return y;
     };
-    const fixed = run(mods.fixer, Effects.fixerVals(Effects.presetVals(Effects.PRESETS[0]))), verbed = run(mods.verb, Effects.verbVals({ mix: 0.4, length: 2 }));
+    const fixed = run(mods.fixer, Effects.valuesOf(mods.fixer, Effects.applyPreset('fixer', { v: {} }, 'youtube'))), verbed = run(mods.verb, Effects.valuesOf(mods.verb, { v: { mix: 40, length: 2 } }));
     assert(fixed.every(Number.isFinite) && verbed.every(Number.isFinite), 'finite output');
     let d = 0; for (let i = 0; i < sr; i++) d += Math.abs(fixed[i] - x[i]); assert(d / sr > 1e-3, 'Audio Fixer changes the sound');
     let tail = 0; for (let i = sr + 2000; i < sr + 20000; i++) tail = Math.max(tail, Math.abs(verbed[i])); assert(tail > 1e-3, 'Mid Verb rings on after the music stops: ' + tail);

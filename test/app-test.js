@@ -29,7 +29,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   let app = await launch(), w = await app.firstWindow();
   const errors = []; w.on('pageerror', e => errors.push(e.message));
   await w.setViewportSize({ width: 1360, height: 900 });
-  await w.waitForSelector('#drop');
+  await w.waitForSelector('#drop'); await w.waitForFunction(() => window.SME && window.SME.open, null, { timeout: 20000 });
   await shot(w, '01-start');
   let t0 = Date.now();
   await t('opens and maps a song', async () => {
@@ -239,18 +239,29 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await shot(w, '15-lyrics-on-counts');
     await w.evaluate(() => document.querySelector('#lyrPanel').scrollIntoView()); await shot(w, '16-lyrics-panel');
   });
-  await t('Audio Fixer and Mid Verb: a preset turns the Fixer on, heard live, and the saved song has them in', async () => {
+  await t('Audio Fixer and Mid Verb: every plugin control with its defaults, presets, heard live, saved song has them in', async () => {
     await w.evaluate(() => document.querySelector('.fxp').scrollIntoView());
     assert.strictEqual(await w.locator('#fxFixerOn').isChecked(), false, 'off until the teacher turns them on');
-    await w.selectOption('#fxPreset', 'hiphop');
+    assert.strictEqual(await w.locator('#fxPreset').inputValue(), 'fresh', 'the plugin\'s defaults to start');
+    assert.strictEqual(await w.locator('#fxFixerSimple .fx-sl').count(), 10);
+    await w.click('#fxView button[data-v=detail]');
+    assert.strictEqual(await w.locator('#fxFixerDetail .fx-sl').count(), 9 + 24 + 6, 'every setting of the plugin');
+    assert.strictEqual(await w.locator('#fxVerbCtl .fx-sl').count(), 6);
+    assert.strictEqual(await w.locator('#fxFixerDetail [data-sym=b1_thr] output').innerText(), '-20.0 dB');
+    assert.strictEqual(await w.locator('#fxFixerDetail [data-sym=ceiling] output').innerText(), '-0.3 dB');
+    await w.selectOption('#fxPreset', 'youtube');
     assert.strictEqual(await w.locator('#fxFixerOn').isChecked(), true);
-    await w.locator('label:has(#fxVerbOn)').click();
+    assert.strictEqual(await w.locator('#fxFixerSimple [data-sym=glue] output').innerText(), '75%');
+    await w.selectOption('#fxVerbPreset', 'plate');
     assert.strictEqual(await w.evaluate(() => window.SME.fx.verb.on), true);
     const live = await w.evaluate(async () => { const c = await window.SME.fxReady(); return c ? { errors: c.errors } : null; });
     assert(live, 'live effects chain started'); assert.deepStrictEqual(live.errors, []);
-    await w.evaluate(() => window.SME.play(5)); await w.waitForTimeout(800); await w.evaluate(() => window.SME.stop());
+    await w.evaluate(() => window.SME.play(5)); await w.waitForTimeout(800);
+    await w.evaluate(() => document.querySelector('main').scrollTo(0, 1e6)); await shot(w, '14-polish-detailed');
+    await w.evaluate(() => window.SME.stop());
+    await w.click('#fxView button[data-v=simple]');
     assert(/On:/.test(await w.locator('#fxInfo').innerText()));
-    await w.evaluate(() => document.querySelector('main').scrollTo(0, 1e6)); await shot(w, '14-polish');
+    await w.evaluate(() => document.querySelector('.fxp').scrollIntoView()); await shot(w, '14-polish');
     const r = await w.evaluate(async () => {
       const S = window.SME, out = await S.fxRender(), dry = S.song.rendered[0];
       let diff = 0, ok = true, peak = 0;
@@ -268,14 +279,14 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   });
   await app.close();
   await t('reopening the song uses the saved mapping (no wait)', async () => {
-    app = await launch(); w = await app.firstWindow(); await w.waitForSelector('#drop');
+    app = await launch(); w = await app.firstWindow(); w.on('pageerror', e => errors.push(e.message)); await w.waitForSelector('#drop'); await w.waitForFunction(() => window.SME && window.SME.open, null, { timeout: 20000 });
     t0 = Date.now();
     await w.evaluate(f => window.SME.open(f), song);
     await w.waitForFunction(() => window.SME.map && !document.getElementById('editor').hidden, null, { timeout: 30000 });
     assert(Date.now() - t0 < 4000, 'took ' + (Date.now() - t0) + ' ms');
     assert.strictEqual(await w.evaluate(() => JSON.stringify(window.SME.edit)), kept, 'the edit was kept');
     assert(/Rodeo In Space/.test(await w.locator('#findOut').innerText()), 'the found song was kept');
-    assert.strictEqual(await w.evaluate(() => window.SME.fx.fixer.preset), 'hiphop', 'the effect settings were kept');
+    assert.strictEqual(await w.locator('#fxPreset').inputValue(), 'youtube', 'the effect settings were kept');
     assert(await w.locator('.lyr-line').count() > 0, 'the lyrics were kept');
     await app.close();
   });
