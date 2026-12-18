@@ -204,3 +204,21 @@ main{flex:1; min-height:0; overflow:auto; position:relative}
 /* speed */
 .mini.speed output{min-width:42px; font-size:12px; color:var(--muted); text-align:right}
 .mini.speed.changed output{color:#F5D76E}
+/* steps: one tab per part of the work, in the order it's done */
+.tabs{display:flex; gap:4px; border-bottom:1px solid var(--line); margin-top:2px}
+.tabs button{display:inline-flex; align-items:center; gap:8px; padding:9px 16px 10px; background:none; border:0; border-bottom:2px solid transparent; color:var(--muted); font:600 13px var(--f-body, inherit); cursor:pointer; margin-bottom:-1px}
+.tabs button b{display:inline-grid; place-items:center; width:20px; height:20px; border-radius:50%; border:1px solid var(--line); font-size:11px; font-family:var(--f-mono)}
+.tabs button:hover{color:var(--ink)}
+.tabs button.on{color:var(--ink); border-bottom-color:var(--accent)}
+.tabs button.on b{background:var(--accent); color:var(--accent-ink); border-color:transparent}
+.tab-page{display:grid; gap:12px}
+.tab-page[hidden]{display:none}
+.save-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px}
+.save-card{display:flex; flex-direction:column; gap:8px; border:1px solid var(--line); border-radius:10px; padding:12px; background:var(--surface-2)}
+.save-card p{margin:0; line-height:1.45; flex:1}
+.save-card .btn{align-self:flex-start}
+.save-title{display:flex; align-items:center; gap:8px; font-weight:700; font-size:15px}
+.save-title svg{width:18px; height:18px; color:var(--accent)}
+.save-opt{display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--muted)}
+.save-opt select{background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:4px 6px}
+.save-more{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:12px}

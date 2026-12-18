@@ -136,8 +136,9 @@
   }
 
   // ---------- opening a song ----------
-  async function open(file) {
+  async function open(file, proj) {
     if (!file) return;
+    if (!proj && /\.simusic$/i.test(file)) return openProject(file);
     stop(); showBusy('Opening the song', 0, '');
     S.opening = true; lyricsWhileOpening = false;
     try {
@@ -148,7 +149,9 @@
       const srcCh = []; for (let c = 0; c < src.numberOfChannels; c++) srcCh.push(src.getChannelData(c));
       S.song = { name: f.name, path: f.path, hash: f.hash, src, srcCh, buffer: src, duration: src.duration };
       S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); findInfo(''); S.fx = Effects.tidy(null); S.lyrics = null; S.lyrPlaced = []; S.speed = 1; S.secAuto = 0;
-      const cached = await api.cacheGet(f.hash);
+      if (proj && proj.song && proj.song.hash && proj.song.hash !== f.hash) alertNote(`${f.name} isn't quite the same recording the project was made with, so the counts and edits may not fit it.`);
+      const cached = proj && proj.state ? { ...proj.state, version: CACHE_VERSION } : await api.cacheGet(f.hash);
+      S.projectPath = proj ? proj.file : null;
       if (cached && cached.version === CACHE_VERSION && cached.map) {
         S.srcMap = cached.map; S.detected = cached.detected || cached.map; S.engine = cached.engine; S.note = cached.note || '';
         if (cached.edit && cached.edit.segs && cached.edit.segs.length) S.edit = Edit.cloneEdit(cached.edit);
@@ -170,7 +173,7 @@
       // open on the whole song; Ctrl 0 (or Whole song) zooms in to where the counts start
       if (isFinite(ZOOMS[S.view.zoom])) zoomBefore = S.view.zoom;
       S.view.zoom = ZOOMS.length - 1; S.view.start = 0;
-      showEditor(); showFound(); fxApply(false); showLyrics(); showSpeed();
+      showEditor(); showFound(); fxApply(false); showLyrics(); showSpeed(); showTab('counts');
     } catch (e) {
       S.opening = false;
       hideBusy(); alertNote(`Couldn't open ${file.split(/[\\/]/).pop()}: ${e.message}`);
@@ -384,7 +387,7 @@
       applySections(list => { const it = list.find(x => Math.abs(x.t - old) < 0.01); if (it) it.t = t; else list.push({ t, label: cur.label }); return list; }, `move the start of ${cur.name}`);
     },
     joinBefore: k => { if (k <= 0) return; const t = S.secList[k].t0; applySections(list => list.filter(x => Math.abs(x.t - t) > 0.01 || x.t === 0), 'join sections'); },
-    select: run => { S.sel = { a: run.a, b: run.b - 1 }; S.mode = null; refresh(); },
+    select: run => { S.sel = { a: run.a, b: run.b - 1 }; S.mode = null; showTab('edit'); refresh(); },
     redetect: () => change(S.srcMap, S.edit, 'find the sections again', true, autoSections(), SEC_VERSION),
   };
   function secMenu(run, cx, cy) {
@@ -767,24 +770,96 @@
     const j = S.joins[joinIdx], sp = span(); S.view.start = j.t - sp / 2; viewClamp();
     play(Math.max(0, j.t - 2.5));
   }
-  async function saveSong() {
-    if (!S.song) return;
-    const base = S.song.name.replace(/\.[^.]+$/, ''), edited = !Edit.isWhole(S.edit, S.song.src.duration);
+  // ---------- steps (tabs) ----------
+  const TABS = ['counts', 'song', 'edit', 'sound', 'save'];
+  function showTab(name) {
+    if (!TABS.includes(name)) name = 'counts';
+    document.querySelectorAll('#tabs button').forEach(b => { const on = b.dataset.tab === name; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+    document.querySelectorAll('.tab-page').forEach(p => { p.hidden = p.dataset.tab !== name; });
+    S.tab = name;
+    if (name === 'save') showSaveWhat();
+  }
+  $('tabs').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab); };
+
+  // ---------- saving ----------
+  const saveNote = html => { $('saveInfo').innerHTML = html; };
+  const baseName = () => S.song.name.replace(/\.[^.]+$/, '');
+  const sizeText = n => n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`;
+  /** The finished song: the edit, at the chosen speed, through the effects that are on. */
+  async function renderFinal() {
+    const edited = !Edit.isWhole(S.edit, S.song.src.duration), sr = S.song.src.sampleRate, r = rate(), sped = Math.abs(r - 1) > 0.001;
     let ch = S.song.rendered, polished = Effects.anyOn(S.fx);
-    const r = rate(), sped = Math.abs(r - 1) > 0.001;
     if (sped) {
-      flash(`Changing the speed to ${Math.round(r * 100)}%…`);
-      try { ch = await Effects.stretchOffline(ch, S.song.src.sampleRate, r, STRETCH); }
-      catch (e) { alertNote(`The speed couldn't be changed (${e.message}); not saved.`); return; }
+      saveNote(`Changing the speed to ${Math.round(r * 100)}%…`);
+      ch = await Effects.stretchOffline(ch, sr, r, STRETCH);
     }
     if (polished) {
-      flash('Putting in the effects…');
-      try { ch = await Effects.render(await fxModules(), ch, S.song.src.sampleRate, S.fx, WORKLET); }
+      saveNote('Putting in the effects…');
+      try { ch = await Effects.render(await fxModules(), ch, sr, S.fx, WORKLET); }
       catch (e) { alertNote(`The effects couldn't be put in (${e.message}); saving without them.`); polished = false; }
     }
-    const wav = Edit.encodeWav(ch, S.song.src.sampleRate, 24);
-    const where = await api.saveWav(`${base}${edited ? ' (edited)' : ''}${sped ? ` (${Math.round(r * 100)}%)` : ''}${polished ? ' (polished)' : ''}.wav`, wav);
-    if (where) flash(`Saved ${where.split(/[\\/]/).pop()}`);
+    const tag = `${edited ? ' (edited)' : ''}${sped ? ` (${Math.round(r * 100)}%)` : ''}${polished ? ' (polished)' : ''}`;
+    return { ch, sr, r, edited, sped, polished, tag };
+  }
+  /** What will be saved, in a line. */
+  function showSaveWhat() {
+    if (!S.song) return;
+    const r = rate(), fx = [];
+    const pname = (sel, on, label) => { if (!on) return; const o = $(sel).selectedOptions[0]; fx.push(label + (o && o.value && o.value !== 'fresh' && o.value !== '' ? ` (${o.textContent})` : '')); };
+    pname('fxPreset', S.fx.fixer.on, 'Audio Fixer'); pname('fxVerbPreset', S.fx.verb.on, 'Mid Verb');
+    $('saveWhat').textContent = `The finished song: ${fmt(S.song.duration / r, 0)}${Edit.isWhole(S.edit, S.song.src.duration) ? '' : ', edited'}${Math.abs(r - 1) > 0.001 ? `, at ${Math.round(r * 100)}% speed` : ''}${fx.length ? `, with ${fx.join(' and ')}` : ', no effects'}.`;
+  }
+  const guard = fn => async () => { if (!S.song || saving) return; saving = true; try { await fn(); } catch (e) { alertNote(`Not saved: ${e.message}`); saveNote(''); } finally { saving = false; } };
+  let saving = false, mp3Mod = null, appVersion = '';
+  api.info().then(i => { appVersion = i.version; }).catch(() => {});
+  const keyNames = () => S.keys && S.keys.song >= 0 ? { name: Keys.keyName(S.keys.song), short: Keys.short(S.keys.song).replace('♯', '#').replace('♭', 'b') } : null;
+  async function mp3Bytes(f) {
+    mp3Mod = mp3Mod || WebAssembly.compile(new Uint8Array(await api.fxModule('si-mp3.wasm')));
+    const t = Counts.tempo(S.map), k = keyNames(), found = S.found || {};
+    return Mp3.encode(await mp3Mod, f.ch, f.sr, { kbps: 320, quality: 0,
+      tags: { TIT2: found.title || baseName(), TPE1: found.artist || '', TALB: found.album || '', TBPM: t.bpm ? Math.round(t.bpm * f.r) : '', TKEY: k ? k.short : '', COMM: 'Edited with SI Music Editor' },
+      onProgress: p => { saveNote(`Making the MP3… ${Math.round(p * 100)}%`); return new Promise(res => setTimeout(res, 0)); } });
+  }
+  const saveSong = guard(async () => {
+    const f = await renderFinal();
+    saveNote('Writing the WAV file…');
+    const where = await api.saveWav(`${baseName()}${f.tag}.wav`, Edit.encodeWav(f.ch, f.sr, 24));
+    saveNote(where ? `Saved <b>${esc(where.split(/[\\/]/).pop())}</b> (24-bit WAV).` : '');
+  });
+  const saveMp3 = guard(async () => {
+    showTab('save');
+    const f = await renderFinal(), bytes = await mp3Bytes(f);
+    const r = await api.saveFile('mp3', `${baseName()}${f.tag}.mp3`, { bytes });
+    saveNote(r ? `Saved <b>${esc(r.path.split(/[\\/]/).pop())}</b> (${sizeText(r.size)}, MP3 320 kbps).` : '');
+  });
+  const saveDance = guard(async () => {
+    showTab('save');
+    const f = await renderFinal(), kind = $('danceAudio').value === 'mp3' ? 'mp3' : 'wav';
+    const bytes = kind === 'mp3' ? await mp3Bytes(f) : Edit.encodeWav(f.ch, f.sr, 24);
+    const found = S.found || {}, title = found.title || baseName(), k = keyNames(), fx = [];
+    if (S.fx.fixer.on) fx.push('SI Audio Fixer'); if (S.fx.verb.on) fx.push('SI Mid Verb');
+    const runs = secRuns().map(r => ({ name: S.secList[r.k] ? S.secList[r.k].name : 'Section', label: S.secList[r.k] ? S.secList[r.k].label : '', a: r.a }));
+    const data = Dance.project({ map: S.map, rate: f.r, title, artist: found.artist || '', audioName: `${title}${f.tag}.${kind}`, duration: f.ch[0].length / f.sr,
+      channels: f.ch, runs, lyrics: S.lyrPlaced || [], key: k, version: appVersion, effects: fx.join(', '), source: S.song.name });
+    saveNote('Writing the .dance file…');
+    const r = await api.saveFile('dance', `${title}${f.tag}.dance`, { data, audio: { ext: kind, bytes } });
+    saveNote(r ? `Saved <b>${esc(r.path.split(/[\\/]/).pop())}</b> (${sizeText(r.size)}): ${data.project.bpm} BPM, ${data.si.eights.length} eights, ${data.project.sections.length} sections${data.si.lyrics.length ? `, ${data.si.lyrics.length} lyric lines` : ''}.` : '');
+  });
+  /** The project: where the song is and everything done to it. The music file is never changed. */
+  const saveProject = guard(async () => {
+    const data = { app: 'si-music-editor', kind: 'project', format: 1, saved: new Date().toISOString(), version: appVersion,
+      song: { path: S.song.path, name: S.song.name, hash: S.song.hash, duration: S.song.src.duration },
+      state: { engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, secAuto: S.secAuto, found: S.found, fx: S.fx, lyrics: S.lyrics, speed: S.speed } };
+    const r = await api.saveFile('project', S.projectPath || `${baseName()}.simusic`, { data });
+    if (r) S.projectPath = r.path;
+    saveNote(r ? `Saved the project <b>${esc(r.path.split(/[\\/]/).pop())}</b>. Your music file wasn't changed.` : '');
+  });
+  /** Open a project: find its song (where it was, or next to the project, or ask), then put everything back. */
+  async function openProject(file) {
+    let p; try { p = await api.readProject(file); } catch (e) { alertNote(`Couldn't open the project: ${e.message}`); return; }
+    const song = await api.findProjectSong(p.song && p.song.path, p.dir);
+    if (!song) return;
+    await open(song, p);
   }
   let flashTimer = 0;
   function flash(text) { const el = $('joinInfo'); el.innerHTML = `<b>${text}</b>`; clearTimeout(flashTimer); flashTimer = setTimeout(() => { if (el.innerHTML === `<b>${text}</b>`) refresh(); }, 4000); }
@@ -992,7 +1067,7 @@
     if (S.mode === 'move') { const m = dropAt(timeAt(e)); if (m !== moveHover) { moveHover = m; draw(); } return; }
     if (drag) {
       const c = cellAt(timeAt(e));
-      if (c !== drag.cell || Math.abs(e.clientX - drag.x) > 6) { drag.moved = true; S.sel = snapSel(Math.min(drag.cell, c), Math.max(drag.cell, c)); refresh(); }
+      if (c !== drag.cell || Math.abs(e.clientX - drag.x) > 6) { if (!drag.moved && S.tab !== 'edit') showTab('edit'); drag.moved = true; S.sel = snapSel(Math.min(drag.cell, c), Math.max(drag.cell, c)); refresh(); }
       return;
     }
     const h = Counts.nearestBeat(S.map, timeAt(e)); if (h !== hover) { hover = h; draw(); }
@@ -1059,7 +1134,7 @@
   $('edCut').onclick = edits.cut; $('edMove').onclick = edits.move; $('edRepeat').onclick = edits.repeat; $('edFade').onclick = edits.fade;
   $('edOriginal').onclick = edits.original;
   $('findId').onclick = () => identifySong(false); $('findGo').onclick = findTyped; $('findQ').onkeydown = e => { if (e.key === 'Enter') findTyped(); };
-  $('fitGo').onclick = makeFit; $('fitTime').onkeydown = e => { if (e.key === 'Enter') makeFit(); }; $('edTry').onclick = edits.another; $('edHear').onclick = hearJoin; $('btnSave').onclick = saveSong;
+  $('fitGo').onclick = makeFit; $('fitTime').onkeydown = e => { if (e.key === 'Enter') makeFit(); }; $('edTry').onclick = edits.another; $('edHear').onclick = hearJoin; $('btnSave').onclick = saveSong; $('saveMp3').onclick = saveMp3; $('saveDance').onclick = saveDance; $('saveProject').onclick = saveProject;
   $('chkSnap').onchange = () => { if (S.sel && S.map) S.sel = snapSel(S.sel.a, S.sel.b); refresh(); };
   async function exportCounts() {
     if (!S.map) return;
@@ -1088,7 +1163,7 @@
     }
   });
   api.onMenu(cmd => ({
-    open: pickFile, 'export-counts': exportCounts, 'save-song': saveSong, undo, redo,
+    open: pickFile, 'export-counts': exportCounts, 'save-song': saveSong, 'save-mp3': saveMp3, 'save-dance': saveDance, 'save-project': saveProject, undo, redo,
     cut: edits.cut, move: edits.move, repeat: edits.repeat, 'fade-out': edits.fade, original: edits.original, 'hear-join': hearJoin, 'another-spot': edits.another,
     'set-one': fixes.one, 'restart-here': fixes.restart, double: fixes.double, half: fixes.half, steady: fixes.steady,
     reanalyse: async () => { if (!S.song) return; stop(); await analyse(); S.undo = []; S.redo = []; rebuild(); showEditor(); },
@@ -1108,5 +1183,5 @@
   window.addEventListener('resize', draw);
   S.fingerprintSong = fingerprintSong; S.findLinks = findLinks; S.showFound = showFound;
   S.sec = sec; S.makeFit = makeFit; S.useFit = useFit; S.secRuns = secRuns; S.fitOptions = () => fitOptions;
-  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.findLyrics = findLyrics; S.fxReady = () => fxReady; S.fxApply = fxApply; S.stretchRender = async () => Effects.stretchOffline(S.song.rendered, S.song.src.sampleRate, rate(), STRETCH); S.setSpeed = setSpeed; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
+  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.saveMp3 = saveMp3; S.saveDance = saveDance; S.saveProject = saveProject; S.showTab = showTab; S.findLyrics = findLyrics; S.fxReady = () => fxReady; S.fxApply = fxApply; S.stretchRender = async () => Effects.stretchOffline(S.song.rendered, S.song.src.sampleRate, rate(), STRETCH); S.setSpeed = setSpeed; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
 })();

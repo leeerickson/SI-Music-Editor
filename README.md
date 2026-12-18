@@ -4,7 +4,7 @@ A music editor for dance teachers. Open a song, see it in counts of 8, highlight
 
 Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Workbook, SI Class Player, SI Storage, SI Screensaver).
 
-## What works now (0.12)
+## What works now (0.13)
 
 - **Beat mapping** with [Beat This!](https://github.com/CPJKU/beat_this) (ISMIR 2024, MIT licence), run inside the app with onnxruntime-web; no internet needed. A simpler onset-based beat finder takes over if the model can't run.
 - **Counts of 8** drawn on the waveform, each 8 in its own colour, the 1s as tall lines. 3/4 songs are counted in 6s. A short bar restarts the count at the next bar.
@@ -29,6 +29,14 @@ Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Work
 - **Start-up splash** like Recital Show Player's, showing each step while the editor, effects and beat finder load.
 
 Next: MP3 export.
+
+- **Steps as tabs**, in the order the work is done, under the play bar: 1 Counts, 2 Song and lyrics, 3 Edit (cut, move, repeat, fit to a length), 4 Sound (Audio Fixer, Mid Verb), 5 Save. Dragging across the counts opens the Edit tab.
+- **Save** (`app/js/mp3.js`, `app/js/dance.js`, `zipfile.js`):
+  - **MP3** with LAME 3.100 built to WebAssembly (`app/modules/si-mp3.wasm`, made by `tools/mp3/build.sh` from the official release, LGPL): 320 kbps constant bit rate, LAME's highest quality setting (`-q 0`), joint stereo, the song's own sample rate (44.1 or 48 kHz; other rates go to 44.1), an Info/LAME tag for the exact length and gapless playback (the beats stay where they were), and ID3v2 title, artist, album, BPM and key tags.
+  - **.dance** for the Choreography Workbook and Recital Show Player: the same zip they write (`project.json` with `app: "choreo-workbook"`, format 1, plus `media/audio.wav` or `.mp3`). The project has the title, BPM and where count 1 starts at the saved speed, counts per 8, the sections by 8-count number and the Workbook's waveform. An extra `si` block has every beat time, its count, the 8-counts, sections with times, key, lyrics placed on counts, speed and effects.
+  - **Project** (`.simusic`, JSON): where the song is and everything done to it (counts, edits, sections, speed, effects, lyrics, song info). The music file is never changed. Opening a project finds the song where it was or next to the project, or asks; a different recording gets a warning.
+  - A lossless 24-bit WAV and the counts as text are still there.
+  All of them are the finished song: the edit, at the chosen speed, through the effects that are on.
 
 ## Development
 

@@ -6,6 +6,8 @@ const pkg = require('./package.json');
 const Links = require('./songlinks.js');
 
 const AUDIO_EXT = ['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'aif', 'aiff', 'wma', 'webm'];
+const PROJECT_EXT = 'simusic';   // an SI Music Editor project: the song's place and everything done to it, never the music
+const Zip = require('./zipfile.js');
 let win = null, analyser = null;
 const cacheDir = () => { const d = path.join(app.getPath('userData'), 'songs'); fs.mkdirSync(d, { recursive: true }); return d; };
 
@@ -71,7 +73,10 @@ function buildMenu() {
     ...(isMac ? [{ role: 'appMenu' }] : []),
     { label: 'File', submenu: [
       { label: 'Open Song…', accelerator: 'CmdOrCtrl+O', click: () => send('menu', 'open') },
-      { label: 'Save Edited Song…', accelerator: 'CmdOrCtrl+S', click: () => send('menu', 'save-song') },
+      { label: 'Save Project…', accelerator: 'CmdOrCtrl+S', click: () => send('menu', 'save-project') },
+      { label: 'Save as MP3…', accelerator: 'CmdOrCtrl+Shift+S', click: () => send('menu', 'save-mp3') },
+      { label: 'Save as .dance…', accelerator: 'CmdOrCtrl+Shift+D', click: () => send('menu', 'save-dance') },
+      { label: 'Save as WAV…', click: () => send('menu', 'save-song') },
       { label: 'Save Counts As Text…', accelerator: 'CmdOrCtrl+Shift+E', click: () => send('menu', 'export-counts') },
       { type: 'separator' }, isMac ? { role: 'close' } : { role: 'quit' },
     ] },
@@ -142,7 +147,7 @@ function modelDir() {
 }
 
 ipcMain.handle('song:pick', async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'Open a song', properties: ['openFile'], filters: [{ name: 'Music', extensions: AUDIO_EXT }, { name: 'All files', extensions: ['*'] }] });
+  const r = await dialog.showOpenDialog(win, { title: 'Open a song', properties: ['openFile'], filters: [{ name: 'Music and projects', extensions: [...AUDIO_EXT, PROJECT_EXT] }, { name: 'SI Music Editor project', extensions: [PROJECT_EXT] }, { name: 'All files', extensions: ['*'] }] });
   return r.canceled ? null : r.filePaths[0];
 });
 ipcMain.handle('song:read', async (_e, file) => {
@@ -173,6 +178,37 @@ ipcMain.handle('save:wav', async (_e, suggested, bytes) => {
   if (r.canceled || !r.filePath) return null;
   await fs.promises.writeFile(r.filePath, Buffer.from(bytes));
   return r.filePath;
+});
+// The other ways to save: an MP3, a .dance file (a zip: project.json the way the Choreography Workbook writes it,
+// plus media/audio.<ext>), or a project (JSON; the music file itself is never touched).
+const SAVE_KINDS = {
+  mp3: { title: 'Save the song as an MP3', filters: [{ name: 'MP3 audio', extensions: ['mp3'] }] },
+  dance: { title: 'Save a .dance file', filters: [{ name: '.dance file (Choreography Workbook, Recital Show Player)', extensions: ['dance'] }] },
+  project: { title: 'Save the project', filters: [{ name: 'SI Music Editor project', extensions: [PROJECT_EXT] }] },
+};
+ipcMain.handle('save:file', async (_e, kind, suggested, payload) => {
+  const k = SAVE_KINDS[kind]; if (!k) throw new Error('unknown kind ' + kind);
+  const r = await dialog.showSaveDialog(win, { title: k.title, defaultPath: suggested, filters: k.filters });
+  if (r.canceled || !r.filePath) return null;
+  let bytes;
+  if (kind === 'mp3') bytes = Buffer.from(payload.bytes);
+  else if (kind === 'project') bytes = Buffer.from(JSON.stringify(payload.data, null, 1), 'utf8');
+  else bytes = Zip.zip([{ name: 'project.json', data: Buffer.from(JSON.stringify(payload.data, null, 1), 'utf8') },
+    ...(payload.audio ? [{ name: `media/audio.${payload.audio.ext}`, data: Buffer.from(payload.audio.bytes), store: true }] : [])]);
+  await fs.promises.writeFile(r.filePath, bytes);
+  return { path: r.filePath, size: bytes.length };
+});
+ipcMain.handle('project:read', async (_e, file) => {
+  const data = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+  if (!data || data.app !== 'si-music-editor' || data.kind !== 'project') throw new Error("This isn't an SI Music Editor project.");
+  return { ...data, file, dir: path.dirname(file) };
+});
+// A project's song when it isn't where it was: the same name next to the project, or the teacher finds it.
+ipcMain.handle('project:findSong', async (_e, wasPath, projectDir) => {
+  const name = path.basename(String(wasPath || '').replace(/\\/g, '/'));
+  for (const p of [wasPath, path.join(projectDir || '', name)]) if (p && fs.existsSync(p)) return p;
+  const r = await dialog.showOpenDialog(win, { title: `Where is ${name}?`, properties: ['openFile'], filters: [{ name: 'Music', extensions: AUDIO_EXT }, { name: 'All files', extensions: ['*'] }] });
+  return r.canceled ? null : r.filePaths[0];
 });
 // ---------- finding the song online (songlinks.js) ----------
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
@@ -211,12 +247,12 @@ ipcMain.handle('links:find', safe(q => Links.whereToBuy(q || {})));
 ipcMain.handle('lyrics:find', safe(q => Links.lyrics(q || {})));
 ipcMain.handle('links:open', (_e, url) => { if (/^https:\/\//.test(String(url))) openOut(url); });
 // The effect modules (SI-VST-Plugins WebAssembly builds) shipped in app/modules
-ipcMain.handle('fx:module', (_e, file) => { if (!/^si-[a-z-]+\.wasm$/.test(String(file))) throw new Error('not a module'); return fs.readFileSync(path.join(__dirname, 'app', 'modules', file)); });
+ipcMain.handle('fx:module', (_e, file) => { if (!/^si-[a-z0-9-]+\.wasm$/.test(String(file))) throw new Error('not a module'); return fs.readFileSync(path.join(__dirname, 'app', 'modules', file)); });
 ipcMain.handle('app:info', () => ({ version: pkg.version, build: buildInfo(), platform: process.platform }));
 
 app.whenReady().then(() => {
   buildMenu(); createWindow();
-  const arg = process.argv.slice(app.isPackaged ? 1 : 2).find(a => AUDIO_EXT.includes(path.extname(a).slice(1).toLowerCase()));
+  const arg = process.argv.slice(app.isPackaged ? 1 : 2).find(a => [...AUDIO_EXT, PROJECT_EXT].includes(path.extname(a).slice(1).toLowerCase()));
   if (arg) win.webContents.once('did-finish-load', () => send('open-file', path.resolve(arg)));
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });

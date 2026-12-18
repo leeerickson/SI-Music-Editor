@@ -11,6 +11,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   if (!fs.existsSync(song)) require('child_process').execFileSync(process.execPath, [path.join(R, 'build', 'get-model.js'), '--ref'], { stdio: 'inherit' });
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'sme-test-'));
   const shots = process.env.SME_SHOTS; if (shots) fs.mkdirSync(shots, { recursive: true });
+  const tab = async (w, name) => { await w.click(`#tabs button[data-tab=${name}]`); assert(!(await w.locator(`.tab-page[data-tab=${name}]`).isHidden()), name + ' tab shows'); };
   const shot = async (w, name) => { if (shots) await w.screenshot({ path: path.join(shots, name + '.png') }); };
   const launch = () => electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1', SME_FAKE_NET: path.join(__dirname, 'fake-net.js'), SME_ACOUSTID_CLIENT: 'test-client', SME_NO_SPLASH: '1' } });
   await t('start-up splash shows, then hands over to the editor', async () => {
@@ -87,6 +88,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(r.t > 5.0 && r.t < 6.6, 'time ' + r.t); assert(/^[1-8]$/.test(r.count), r.count); assert(/Eight [23]/.test(r.eight), r.eight);
   });
   await t('fix buttons: double, half, steady, reset', async () => {
+    await tab(w, 'counts');
     const n = await w.evaluate(() => window.SME.map.beats.length);
     await w.click('#fxDouble'); assert.strictEqual(await w.evaluate(() => window.SME.map.beats.length), n * 2 - 1);
     await w.click('#fxHalf'); assert.strictEqual(await w.evaluate(() => window.SME.map.beats.length), n);
@@ -133,6 +135,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.click('#btnUndo');
   });
   await t('Move: pick the eight, click the 1 where it goes', async () => {
+    await tab(w, 'edit');
     await w.evaluate(() => { const S = window.SME; S.sel = { a: 0, b: 7 }; S.view.zoom = 3; S.view.start = 0; S.refresh(); });
     await w.click('#edMove'); await w.evaluate(() => document.querySelector('main').scrollTo(0, 0));
     assert(/Click where it goes/.test(await w.locator('#selInfo').innerText()));
@@ -149,6 +152,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert.strictEqual((await state()).segs, 1);
   });
   await t('fade-out ending and saving the edited song as WAV', async () => {
+    await tab(w, 'edit');
     await w.evaluate(() => { const S = window.SME; S.sel = { a: 8, b: 15 }; S.refresh(); });
     await w.click('#edCut');
     await w.evaluate(() => { const S = window.SME; S.sel = { a: 40, b: 47 }; S.refresh(); });
@@ -156,7 +160,8 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     const st = await state(), out = path.join(userData, 'saved.wav');
     assert.strictEqual(st.n, 48);
     await app.evaluate(({ dialog }, out) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: out }); }, out);
-    await w.evaluate(() => window.SME.saveSong());
+    // the effects are on from the start; this checks the edit itself, so without them (a reverb would add a tail)
+    await w.evaluate(async () => { const S = window.SME; S.fx.fixer.on = S.fx.verb.on = false; await S.saveSong(); S.fx.fixer.on = S.fx.verb.on = true; });
     for (let i = 0; i < 50 && !fs.existsSync(out); i++) await w.waitForTimeout(100);
     await w.waitForTimeout(300);
     const b = fs.readFileSync(out), sr = b.readUInt32LE(24), bits = b.readUInt16LE(34), ch = b.readUInt16LE(22), frames = (b.length - 44) / (ch * bits / 8);
@@ -200,6 +205,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.click('#btnUndo');
   });
   await t('fit to a length makes an edit close to the time, on the beat', async () => {
+    await tab(w, 'edit');
     await w.fill('#fitTime', '0:30'); await w.click('#fitGo');
     const st = await state(), opts = await w.evaluate(() => window.SME.fitOptions().map(o => [o.length, o.about]));
     assert(opts.length >= 1); assert(Math.abs(st.dur - 30) < 4, 'length ' + st.dur + ' ' + JSON.stringify(opts));
@@ -209,6 +215,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     kept = await w.evaluate(() => JSON.stringify(window.SME.edit));
   });
   await t('find this song: identify (connecting AcoustID once), then buy and stream links; a Spotify link works too', async () => {
+    await tab(w, 'song');
     await w.evaluate(() => document.querySelector('.findp').scrollIntoView());
     // opening the song already tried (no web page opened on its own): AcoustID needs the one-time sign-in first
     assert(/press Identify this song/.test(await w.locator('#findInfo').innerText()), 'identified while mapping: ' + await w.locator('#findInfo').innerText());
@@ -228,6 +235,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert.strictEqual(await w.evaluate(() => window.SME.found.title), 'Rodeo In Space');
   });
   await t('lyrics: found song brings its timed lyrics from LRCLIB, shown on the counts; Later moves them', async () => {
+    await tab(w, 'song');
     await w.waitForFunction(() => document.querySelectorAll('.lyr-line').length > 0, null, { timeout: 10000 });
     const n = await w.locator('.lyr-line').count(); assert.strictEqual(n, 5, 'five sung lines, minus any cut ones? ' + n);
     const first = await w.evaluate(() => window.SME.lyrPlaced.filter(p => p.text).map(p => [p.text, p.eight, p.count]));
@@ -244,6 +252,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.evaluate(() => document.querySelector('#lyrPanel').scrollIntoView()); await shot(w, '16-lyrics-panel');
   });
   await t('Audio Fixer and Mid Verb: every plugin control with its defaults, presets, heard live, saved song has them in', async () => {
+    await tab(w, 'sound');
     await w.evaluate(() => document.querySelector('.fxp').scrollIntoView());
     assert.strictEqual(await w.locator('#fxFixerOn').isChecked(), true, 'on from the start');
     assert.strictEqual(await w.locator('#fxPreset').inputValue(), 'gentle', 'Gentle Music Master to start');
@@ -317,6 +326,46 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(Math.abs(r.ratio - 1 / 0.8) < 0.01, 'length x1.25: ' + r.ratio); assert(r.finite && r.rms > 0.01, 'sound: rms ' + r.rms);
     assert(r.same > 0.9 && r.same > r.moved + 0.05, `pitch kept (spectrum match ${r.same.toFixed(3)}, as if slowed down ${r.moved.toFixed(3)})`);
     await w.evaluate(() => window.SME.setSpeed(1));
+  });
+  await t('save: an MP3 at 320 kbps with tags, a .dance the Workbook reads, and a project that opens again', async () => {
+    await tab(w, 'save');
+    assert(/The finished song/.test(await w.locator('#saveWhat').innerText()));
+    const Zip = require(path.join(R, 'zipfile.js'));
+    const saveAs = async (file, fn) => {
+      const out = path.join(userData, file);
+      await app.evaluate(({ dialog }, out) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: out }); }, out);
+      await w.evaluate(fn);
+      for (let i = 0; i < 300 && !fs.existsSync(out); i++) await w.waitForTimeout(100);
+      await w.waitForTimeout(300);
+      return fs.readFileSync(out);
+    };
+    const info = await w.evaluate(() => { const S = window.SME; return { n: S.map.beats.length, dur: S.song.duration, speed: S.speed, edit: JSON.stringify(S.edit), bpm: Counts.tempo(S.map).bpm }; });
+    const mp3 = await saveAs('song.mp3', () => window.SME.saveMp3());
+    assert.strictEqual(mp3.toString('latin1', 0, 3), 'ID3', 'ID3v2 tags');
+    assert(/TBPM/.test(mp3.toString('latin1', 0, 400)) && /TIT2/.test(mp3.toString('latin1', 0, 400)), 'title and BPM tags');
+    let at = 10 + ((mp3[6] & 0x7f) << 21 | (mp3[7] & 0x7f) << 14 | (mp3[8] & 0x7f) << 7 | (mp3[9] & 0x7f));
+    assert.strictEqual(mp3[at], 0xff, 'an MP3 frame after the tags'); assert.strictEqual(mp3[at + 2] >> 4, 14, '320 kbps');
+    assert(/LAME3\.100/.test(mp3.toString('latin1', at, at + 400)) && /Info/.test(mp3.toString('latin1', at, at + 200)), 'LAME Info tag (gapless)');
+    const kbps = mp3.length * 8 / (info.dur / info.speed) / 1000; assert(kbps > 300 && kbps < 340, 'size fits 320 kbps: ' + kbps);
+    const dance = Zip.unzip(await saveAs('song.dance', () => window.SME.saveDance()));
+    assert(dance['project.json'] && dance['media/audio.wav'], Object.keys(dance).join());
+    const pj = JSON.parse(dance['project.json'].toString('utf8'));
+    assert.strictEqual(pj.app, 'choreo-workbook'); assert.strictEqual(pj.format, 1); assert.strictEqual(pj.project.phrase, 8);
+    assert(Math.abs(pj.project.bpm - info.bpm * info.speed) < 0.2, `BPM at the saved speed: ${pj.project.bpm}`);
+    assert(pj.project.sections.length >= 1 && pj.project.sections[0].start === 1, JSON.stringify(pj.project.sections));
+    assert.strictEqual(pj.project.peaks.length, 1600);
+    assert.strictEqual(pj.si.beats.length, info.n); assert(Math.abs(pj.si.beats[1] - pj.si.beats[0] - 60 / pj.project.bpm) < 0.02, 'beats in the saved song\'s time');
+    assert.strictEqual(dance['media/audio.wav'].toString('latin1', 0, 4), 'RIFF');
+    assert(/Saved .*\.dance/.test(await w.locator('#saveInfo').innerText()));
+    await shot(w, '17-save');
+    const projFile = path.join(userData, 'song.simusic');
+    const proj = JSON.parse((await saveAs('song.simusic', () => window.SME.saveProject())).toString('utf8'));
+    assert.strictEqual(proj.app, 'si-music-editor'); assert.strictEqual(proj.kind, 'project'); assert.strictEqual(proj.song.path, song);
+    // open it again after changing things: everything comes back from the project
+    await w.evaluate(() => { const S = window.SME; S.edits.original(); S.setSpeed(1); });
+    await w.evaluate(f => window.SME.open(f), projFile);
+    const back = await w.evaluate(() => ({ edit: JSON.stringify(window.SME.edit), speed: window.SME.speed }));
+    assert.strictEqual(back.edit, info.edit, 'the edit came back'); assert.strictEqual(back.speed, info.speed, 'the speed came back');
   });
   await app.close();
   await t('reopening the song uses the saved mapping (no wait)', async () => {

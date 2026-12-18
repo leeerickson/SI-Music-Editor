@@ -5,3 +5,4 @@ app/models/*.onnx
 app/build-info.json
 .DS_Store
 test/ref/
+tools/mp3/build/

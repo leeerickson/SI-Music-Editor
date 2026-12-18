@@ -110,6 +110,71 @@
       </div>
     </div>
 
+    <nav class="tabs" id="tabs" role="tablist" aria-label="Steps">
+      <button role="tab" data-tab="counts" title="Check that the counts sit on the beat"><b>1</b>Counts</button>
+      <button role="tab" data-tab="song" title="What song this is: where to buy it, and its lyrics"><b>2</b>Song and lyrics</button>
+      <button role="tab" data-tab="edit" title="Cut, move and repeat 8-counts and sections, or fit the song to a run time"><b>3</b>Edit</button>
+      <button role="tab" data-tab="sound" title="SI Audio Fixer and SI Mid Verb"><b>4</b>Sound</button>
+      <button role="tab" data-tab="save" title="Save the finished song (MP3 or .dance) or the project"><b>5</b>Save</button>
+    </nav>
+    <div class="tab-page" data-tab="counts">
+    <div class="panel fixes">
+      <div class="panel-head"><h3>Check the counts</h3></div>
+      <p class="muted" id="fixHint">Click a beat to pick it. Every count of 8 is a coloured block; the 1s are the tall lines.</p>
+      <div class="tempo" id="tempoInfo"></div>
+      <div class="fix-grid">
+        <button class="btn fix" id="fxOne" disabled><b>This is the 1</b><span>Shift every count so the picked beat is a 1</span><kbd>1</kbd></button>
+        <button class="btn fix" id="fxRestart" disabled><b>Restart the count here</b><span>The count starts again at the picked beat; earlier counts stay</span></button>
+        <button class="btn fix" id="fxDouble"><b>Double time</b><span>Counting too slowly: add a beat between every two</span></button>
+        <button class="btn fix" id="fxHalf"><b>Half time</b><span>Counting too fast: keep every other beat</span></button>
+        <button class="btn fix" id="fxSteady"><b>Steady tempo</b><span>For studio and click-track music: an even grid</span></button>
+        <button class="btn fix" id="fxReset"><b>Back to the first mapping</b><span>Undo all count fixes</span></button>
+      </div>
+    </div>
+    </div>
+    <div class="tab-page" data-tab="song">
+    <div class="panel findp">
+      <div class="panel-head"><h3>Find this song</h3><div class="spacer"></div><span class="muted">Only a fingerprint and the song's name are sent, never the music.</span></div>
+      <div class="find-row">
+        <button class="btn" id="findId" title="Identify the song from the music itself (AcoustID)"><svg><use href="#i-music"/></svg>Identify this song</button>
+        <span class="muted">or</span>
+        <input type="text" id="findQ" placeholder="Paste a Spotify link, or type the artist and song name" spellcheck="false">
+        <button class="btn" id="findGo">Find where to buy it</button>
+      </div>
+      <div id="findInfo" class="find-info muted"></div>
+      <div id="findOut" class="find-out" hidden></div>
+    </div>
+    <div class="panel lyrp" id="lyrPanel" hidden>
+      <div class="panel-head"><h3>Lyrics</h3><span class="muted" id="lyrSrc"></span><div class="spacer"></div>
+        <span class="muted" id="lyrShiftInfo"></span>
+        <button class="btn small" id="lyrEarlier" title="Lyrics come too late: move every line earlier (Shift: a whole second)">Earlier</button>
+        <button class="btn small" id="lyrLater" title="Lyrics come too early: move every line later (Shift: a whole second)">Later</button>
+      </div>
+      <div id="lyrInfo" class="muted lyr-info"></div>
+      <div id="lyrList" class="lyr-list"></div>
+    </div>
+    </div>
+    <div class="tab-page" data-tab="edit">
+    <div class="panel sel">
+      <div class="panel-head"><h3>Edit the song</h3><div class="spacer"></div>
+        <label class="toggle small" title="Selections and moves snap to whole counts of 8, so every 1 stays a 1"><input type="checkbox" id="chkSnap" checked><span>Whole eights</span></label>
+      </div>
+      <div id="selInfo" class="sel-info muted">Drag across the counts to select them.</div>
+      <div class="sel-actions">
+        <button class="btn" id="edCut" disabled title="Take the selection out (Delete)"><svg><use href="#i-scissors"/></svg>Cut</button>
+        <button class="btn" id="edMove" disabled title="Move the selection: then click where it goes (M)"><svg><use href="#i-arrow-right-left"/></svg>Move</button>
+        <button class="btn" id="edRepeat" disabled title="Play the selection twice (Ctrl D)"><svg><use href="#i-repeat"/></svg>Repeat</button>
+        <button class="btn" id="edFade" disabled title="End the song here: fade out over the selection, drop everything after it"><svg><use href="#i-trending-down"/></svg>Fade out</button>
+      </div>
+      <div class="joins" id="joinBox">
+        <span id="joinInfo" class="muted">No edits yet. The original song is never changed.</span>
+        <div class="spacer"></div>
+        <button class="btn small warn" id="edTry" hidden title="Move this join a few 8-counts earlier or later, to a spot where both sides match (T)"><svg><use href="#i-arrow-right-left"/></svg>Try another spot</button>
+        <button class="btn small" id="edHear" title="Play a few seconds around the next join (J)" disabled><svg><use href="#i-headphones"/></svg>Hear the next join</button>
+        <button class="btn small" id="edOriginal" title="Back to the whole song as it was" disabled>Original song</button>
+      </div>
+    </div>
+  
     <div class="panel fitp">
       <div class="panel-head"><h3>Fit to a length</h3></div>
       <div class="fit-row">
@@ -119,44 +184,8 @@
       </div>
       <div class="fit-list" id="fitList"></div>
     </div>
-    <div class="row two">
-      <div class="panel fixes">
-        <div class="panel-head"><h3>Check the counts</h3></div>
-        <p class="muted" id="fixHint">Click a beat to pick it. Every count of 8 is a coloured block; the 1s are the tall lines.</p>
-        <div class="fix-grid">
-          <button class="btn fix" id="fxOne" disabled><b>This is the 1</b><span>Shift every count so the picked beat is a 1</span><kbd>1</kbd></button>
-          <button class="btn fix" id="fxRestart" disabled><b>Restart the count here</b><span>The count starts again at the picked beat; earlier counts stay</span></button>
-          <button class="btn fix" id="fxDouble"><b>Double time</b><span>Counting too slowly: add a beat between every two</span></button>
-          <button class="btn fix" id="fxHalf"><b>Half time</b><span>Counting too fast: keep every other beat</span></button>
-          <button class="btn fix" id="fxSteady"><b>Steady tempo</b><span>For studio and click-track music: an even grid</span></button>
-          <button class="btn fix" id="fxReset"><b>Back to the first mapping</b><span>Undo all count fixes</span></button>
-        </div>
-      </div>
-      <div class="panel sel">
-        <div class="panel-head"><h3>Edit the song</h3><div class="spacer"></div>
-          <label class="toggle small" title="Selections and moves snap to whole counts of 8, so every 1 stays a 1"><input type="checkbox" id="chkSnap" checked><span>Whole eights</span></label>
-        </div>
-        <div id="selInfo" class="sel-info muted">Drag across the counts to select them.</div>
-        <div class="sel-actions">
-          <button class="btn" id="edCut" disabled title="Take the selection out (Delete)"><svg><use href="#i-scissors"/></svg>Cut</button>
-          <button class="btn" id="edMove" disabled title="Move the selection: then click where it goes (M)"><svg><use href="#i-arrow-right-left"/></svg>Move</button>
-          <button class="btn" id="edRepeat" disabled title="Play the selection twice (Ctrl D)"><svg><use href="#i-repeat"/></svg>Repeat</button>
-          <button class="btn" id="edFade" disabled title="End the song here: fade out over the selection, drop everything after it"><svg><use href="#i-trending-down"/></svg>Fade out</button>
-        </div>
-        <div class="joins" id="joinBox">
-          <span id="joinInfo" class="muted">No edits yet. The original song is never changed.</span>
-          <div class="spacer"></div>
-          <button class="btn small warn" id="edTry" hidden title="Move this join a few 8-counts earlier or later, to a spot where both sides match (T)"><svg><use href="#i-arrow-right-left"/></svg>Try another spot</button>
-          <button class="btn small" id="edHear" title="Play a few seconds around the next join (J)" disabled><svg><use href="#i-headphones"/></svg>Hear the next join</button>
-          <button class="btn small" id="edOriginal" title="Back to the whole song as it was" disabled>Original song</button>
-        </div>
-        <div class="save-row">
-          <button class="btn primary" id="btnSave" title="Save the edited song as a WAV file (Ctrl S)"><svg><use href="#i-save"/></svg>Save edited song</button>
-          <button class="btn" id="btnExport" title="Save the counts as text (Ctrl Shift E)"><svg><use href="#i-file-text"/></svg>Counts as text</button>
-        </div>
-        <div class="tempo" id="tempoInfo"></div>
-      </div>
     </div>
+    <div class="tab-page" data-tab="sound">
     <div class="panel fxp">
       <div class="panel-head"><h3>Polish the sound</h3><div class="spacer"></div>
         <span class="muted" id="fxInfo">Heard while playing, and put into the saved song.</span>
@@ -178,25 +207,35 @@
         </div>
       </div>
     </div>
-    <div class="panel findp">
-      <div class="panel-head"><h3>Find this song</h3><div class="spacer"></div><span class="muted">Only a fingerprint and the song's name are sent, never the music.</span></div>
-      <div class="find-row">
-        <button class="btn" id="findId" title="Identify the song from the music itself (AcoustID)"><svg><use href="#i-music"/></svg>Identify this song</button>
-        <span class="muted">or</span>
-        <input type="text" id="findQ" placeholder="Paste a Spotify link, or type the artist and song name" spellcheck="false">
-        <button class="btn" id="findGo">Find where to buy it</button>
-      </div>
-      <div id="findInfo" class="find-info muted"></div>
-      <div id="findOut" class="find-out" hidden></div>
     </div>
-    <div class="panel lyrp" id="lyrPanel" hidden>
-      <div class="panel-head"><h3>Lyrics</h3><span class="muted" id="lyrSrc"></span><div class="spacer"></div>
-        <span class="muted" id="lyrShiftInfo"></span>
-        <button class="btn small" id="lyrEarlier" title="Lyrics come too late: move every line earlier (Shift: a whole second)">Earlier</button>
-        <button class="btn small" id="lyrLater" title="Lyrics come too early: move every line later (Shift: a whole second)">Later</button>
+    <div class="tab-page" data-tab="save">
+    <div class="panel savep">
+      <div class="panel-head"><h3>Save</h3><div class="spacer"></div><span class="muted" id="saveWhat"></span></div>
+      <div class="save-grid">
+        <div class="save-card">
+          <div class="save-title"><svg><use href="#i-music"/></svg>MP3</div>
+          <p class="muted">The finished song as an MP3 at the best settings an MP3 has: 320 kbps, LAME's highest quality, the song's own sample rate, gapless, with title, artist, BPM and key tags. Plays everywhere.</p>
+          <button class="btn primary" id="saveMp3" title="Save the finished song as an MP3 (Ctrl Shift S)"><svg><use href="#i-save"/></svg>Save as MP3</button>
+        </div>
+        <div class="save-card">
+          <div class="save-title"><svg><use href="#i-metronome"/></svg>.dance</div>
+          <p class="muted">For the Choreography Workbook and Recital Show Player: the finished song with its tempo, beat map, counts of 8, sections, key and lyrics, all lined up with the music.</p>
+          <label class="save-opt">Music inside <select id="danceAudio"><option value="wav">Lossless WAV (largest)</option><option value="mp3">MP3 320 kbps (about a fifth the size)</option></select></label>
+          <button class="btn primary" id="saveDance" title="Save a .dance file (Ctrl Shift D)"><svg><use href="#i-save"/></svg>Save as .dance</button>
+        </div>
+        <div class="save-card">
+          <div class="save-title"><svg><use href="#i-file-text"/></svg>Project</div>
+          <p class="muted">Leaves your music file exactly as it is and remembers everything you did: counts, edits, sections, speed, effects and lyrics. Open it again to keep working.</p>
+          <button class="btn primary" id="saveProject" title="Save the project (Ctrl S)"><svg><use href="#i-save"/></svg>Save project</button>
+        </div>
       </div>
-      <div id="lyrInfo" class="muted lyr-info"></div>
-      <div id="lyrList" class="lyr-list"></div>
+      <div class="save-more">
+        <span class="muted">Also:</span>
+        <button class="btn small" id="btnSave" title="The finished song as a lossless 24-bit WAV file"><svg><use href="#i-save"/></svg>WAV file</button>
+        <button class="btn small" id="btnExport" title="The counts, sections and lyrics as text (Ctrl Shift E)"><svg><use href="#i-file-text"/></svg>Counts as text</button>
+        <span class="muted" id="saveInfo"></span>
+      </div>
+    </div>
     </div>
   </section>
 </main>
@@ -209,6 +248,8 @@
 <script src="js/chromaprint.js"></script>
 <script src="js/effects.js"></script>
 <script src="js/lyrics.js"></script>
+<script src="js/mp3.js"></script>
+<script src="js/dance.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

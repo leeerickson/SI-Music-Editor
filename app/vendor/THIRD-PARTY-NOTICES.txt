@@ -35,3 +35,9 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER I
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 Modified (copied from SI Class Player): the worklet skips processing (outputs silence) after it has been inactive for half a second.
+
+LAME 3.100 MP3 encoder (app/modules/si-mp3.wasm) - https://lame.sourceforge.io
+GNU Library General Public License, version 2 or later (LGPL). Copyright (c) 1999-2017 the LAME project
+(Mike Cheng, Mark Taylor, Robert Hegemann, Gabriel Bouvigne, Alexander Leidinger, Takehiro Tominaga and many others).
+Built unchanged from the release lame-3.100.tar.gz (SHA-256 ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e)
+with the small C wrapper tools/mp3/si-mp3.c by tools/mp3/build.sh; anyone can rebuild or replace the module that way.
