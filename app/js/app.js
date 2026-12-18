@@ -21,6 +21,7 @@
     chroma: null,        // pitch classes of every song beat (keys.js), and the keys of the song's 8-counts
     keys: null,
     sections: null,      // [{ t, label }] the song's sections (song seconds), found or named by the teacher
+    secAuto: 0,          // the finder version that found S.sections (0: the teacher has named or moved them)
     secList: [],         // the same as beat ranges of the song map (sections.js list)
     checks: [],          // for every join: do the keys and the tempo match on both sides?
     mode: null,          // 'move' while waiting for the click that says where the selection goes
@@ -145,12 +146,12 @@
       const src = await decodeAt(f.bytes, Edit.sampleRateOf(new Uint8Array(f.bytes)));
       const srcCh = []; for (let c = 0; c < src.numberOfChannels; c++) srcCh.push(src.getChannelData(c));
       S.song = { name: f.name, path: f.path, hash: f.hash, src, srcCh, buffer: src, duration: src.duration };
-      S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); S.fx = Effects.tidy(null); S.lyrics = null; S.lyrPlaced = []; S.speed = 1;
+      S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); S.fx = Effects.tidy(null); S.lyrics = null; S.lyrPlaced = []; S.speed = 1; S.secAuto = 0;
       const cached = await api.cacheGet(f.hash);
       if (cached && cached.version === CACHE_VERSION && cached.map) {
         S.srcMap = cached.map; S.detected = cached.detected || cached.map; S.engine = cached.engine; S.note = cached.note || '';
         if (cached.edit && cached.edit.segs && cached.edit.segs.length) S.edit = Edit.cloneEdit(cached.edit);
-        if (Array.isArray(cached.sections) && cached.sections.length) S.sections = cached.sections;
+        if (Array.isArray(cached.sections) && cached.sections.length) { S.sections = cached.sections; S.secAuto = cached.secAuto || 0; }
         if (cached.found) S.found = cached.found;
         if (cached.fx) S.fx = Effects.tidy(cached.fx);
         if (cached.lyrics) S.lyrics = cached.lyrics;
@@ -190,7 +191,7 @@
     S.detected = Counts.clone(S.srcMap);
     await save();
   }
-  const save = () => S.song && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, found: S.found, fx: S.fx, lyrics: S.lyrics, speed: S.speed, name: S.song.name });
+  const save = () => S.song && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, secAuto: S.secAuto, found: S.found, fx: S.fx, lyrics: S.lyrics, speed: S.speed, name: S.song.name });
 
   /** Make the edited song from the song and the edit: its beat map, its audio, its waveform. */
   let renderedFor = null;
@@ -200,7 +201,9 @@
       chromaFor = S.srcMap.beats;
       S.chroma = Keys.chroma(S.song.srcCh, S.song.src.sampleRate, S.srcMap.beats);
       S.keys = Keys.sections(S.srcMap, S.chroma);
-      if (!S.sections) { S.sections = Sections.detect(S.srcMap, S.chroma, Sections.energy(S.song.srcCh, S.song.src.sampleRate, S.srcMap.beats)); save(); }
+      S.energy = Sections.energy(S.song.srcCh, S.song.src.sampleRate, S.srcMap.beats);
+      // sections the app found itself are found again by a newer finder (the teacher's own names are kept)
+      if (!S.sections || (S.secAuto && S.secAuto < SEC_VERSION)) { S.sections = autoSections(); S.secAuto = SEC_VERSION; save(); }
     }
     S.secList = Sections.list(S.srcMap, S.sections);
     S.checks = Keys.checkJoins(S.srcMap, S.chroma, S.edit);
@@ -313,11 +316,11 @@
 
   // ---------- fixes ----------
   // Every change (a count fix or an edit) is one step on the undo list: { src, edit, label }.
-  function change(src, edit, label, keepSel, sections = S.sections) {
+  function change(src, edit, label, keepSel, sections = S.sections, secAuto = sections === S.sections ? S.secAuto : 0) {
     if (!S.map) return;
     const at = now();
-    S.undo.push({ src: S.srcMap, edit: S.edit, sections: S.sections, label }); if (S.undo.length > 200) S.undo.shift(); S.redo = [];
-    S.srcMap = src; S.edit = edit; S.sections = sections; if (!keepSel) S.sel = null; S.mode = null;
+    S.undo.push({ src: S.srcMap, edit: S.edit, sections: S.sections, secAuto: S.secAuto, label }); if (S.undo.length > 200) S.undo.shift(); S.redo = [];
+    S.srcMap = src; S.edit = edit; S.sections = sections; S.secAuto = secAuto; if (!keepSel) S.sel = null; S.mode = null;
     after(at);
   }
   function after(at) {
@@ -330,6 +333,12 @@
   const applySections = (fn, label) => change(S.srcMap, S.edit, label, true, fn(S.sections.map(x => ({ ...x }))));
 
   // ---------- sections ----------
+  const SEC_VERSION = 2;   // the section finder; sections found by an older one are found again
+  /** The app's own guess at the sections, from the music and (when the song has timed lyrics) the words. */
+  function autoSections() {
+    const L = S.lyrics && S.lyrics.lines && S.lyrics.lines.length ? S.lyrics.lines.map(l => ({ t: l.t + (S.lyrics.shift || 0), text: l.text })) : null;
+    return Sections.detect(S.srcMap, S.chroma, S.energy, { lyrics: L });
+  }
   const SEC_COL = { Intro: '#6B7390', Verse: '#19A7BC', 'Pre-chorus': '#F07B24', Chorus: '#E8508A', Bridge: '#9A6BF7', Break: '#F5B83D', Instrumental: '#45A852', Drop: '#FF5D5D', Outro: '#6B7390' };
   const secCol = label => SEC_COL[label] || '#8F89FF';
   /** The section (index into S.secList) that edited beat i comes from. */
@@ -365,7 +374,7 @@
     },
     joinBefore: k => { if (k <= 0) return; const t = S.secList[k].t0; applySections(list => list.filter(x => Math.abs(x.t - t) > 0.01 || x.t === 0), 'join sections'); },
     select: run => { S.sel = { a: run.a, b: run.b - 1 }; S.mode = null; refresh(); },
-    redetect: () => applySections(() => Sections.detect(S.srcMap, S.chroma, Sections.energy(S.song.srcCh, S.song.src.sampleRate, S.srcMap.beats)), 'find the sections again'),
+    redetect: () => change(S.srcMap, S.edit, 'find the sections again', true, autoSections(), SEC_VERSION),
   };
   function secMenu(run, cx, cy) {
     const m = $('secMenu'), it = S.secList[run.k];
@@ -486,6 +495,8 @@
     if (r.none) { S.lyrics = { none: true, title: q.title }; save(); showLyrics(); return; }
     S.lyrics = { ...r, lines: Lyrics.parse(r.synced), shift: 0 }; save();
     placeLyrics(); showLyrics(); draw();
+    // words help find the sections (a chorus comes back with the same words): find them again, unless the teacher named them
+    if (S.secAuto && S.lyrics.lines.length) { const ns = autoSections(); if (JSON.stringify(ns) !== JSON.stringify(S.sections)) change(S.srcMap, S.edit, 'name the sections from the lyrics', true, ns, SEC_VERSION); }
   }
   function placeLyrics() {
     S.lyrPlaced = S.lyrics && S.lyrics.lines && S.lyrics.lines.length && S.srcMap ? Lyrics.place(S.lyrics.lines, S.srcMap, S.edit, S.lyrics.shift || 0, S.song.src.duration) : [];
@@ -672,8 +683,8 @@
     });
     $('fitInfo').innerHTML = fitOptions.length ? `${fitOptions.length} way${fitOptions.length > 1 ? 's' : ''} to fit, best first. Each starts again from the whole song; undo brings back your own edits.` : 'Type a run time and the app makes the cuts: whole sections and 8-counts, on the beat, keeping the key.';
   }
-  function undo() { const u = S.undo.pop(); if (!u) return; S.redo.push({ src: S.srcMap, edit: S.edit, sections: S.sections, label: u.label }); S.srcMap = u.src; S.edit = u.edit; S.sections = u.sections; S.sel = null; S.mode = null; after(now()); }
-  function redo() { const r = S.redo.pop(); if (!r) return; S.undo.push({ src: S.srcMap, edit: S.edit, sections: S.sections, label: r.label }); S.srcMap = r.src; S.edit = r.edit; S.sections = r.sections; S.sel = null; S.mode = null; after(now()); }
+  function undo() { const u = S.undo.pop(); if (!u) return; S.redo.push({ src: S.srcMap, edit: S.edit, sections: S.sections, secAuto: S.secAuto, label: u.label }); S.srcMap = u.src; S.edit = u.edit; S.sections = u.sections; S.secAuto = u.secAuto || 0; S.sel = null; S.mode = null; after(now()); }
+  function redo() { const r = S.redo.pop(); if (!r) return; S.undo.push({ src: S.srcMap, edit: S.edit, sections: S.sections, secAuto: S.secAuto, label: r.label }); S.srcMap = r.src; S.edit = r.edit; S.sections = r.sections; S.secAuto = r.secAuto || 0; S.sel = null; S.mode = null; after(now()); }
   const srcBeat = i => S.srcIndex[Math.max(0, Math.min(S.srcIndex.length - 1, i))];
   const fixes = {
     one: () => S.pick >= 0 && apply(m => Counts.setOne(m, srcBeat(S.pick)), '"This is the 1"'),

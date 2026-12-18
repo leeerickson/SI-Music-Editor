@@ -189,5 +189,5 @@
     return best && { edit: best.edit, shift: best.shift };
   }
 
-  return { NAMES, keyName, short, chroma, keyOf, related, close, sections, checkJoins, anotherSpot, corr, sum };
+  return { NAMES, fftOf, keyName, short, chroma, keyOf, related, close, sections, checkJoins, anotherSpot, corr, sum };
 }));

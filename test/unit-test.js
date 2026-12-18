@@ -207,6 +207,19 @@ const refDir = path.join(R, 'test', 'ref');
     assert.strictEqual(at, 'Intro@0 Verse@2 Chorus@6 Verse@10 Chorus@14 Outro@18', at);
     assert.deepStrictEqual(L.map(s => s.name), ['Intro', 'Verse 1', 'Chorus 1', 'Verse 2', 'Chorus 2', 'Outro']);
   });
+  await t('sections of a made-up pop song (intro, verse, pre-chorus, chorus x2, bridge, chorus x2, outro), with and without its lyrics', () => {
+    const Syn = require('./synth-song.js');
+    for (const [form, bpm, need, needWords] of [[Syn.POP, 120, 34, 36], [Syn.POP, 96, 30, 36], [Syn.ROCK, 100, 26, 32]]) {
+      const s = Syn.make(form, { bpm }), cr = Keys.chroma(s.ch, s.sr, s.map.beats), en = Sections.energy(s.ch, s.sr, s.map.beats);
+      for (const lyrics of [null, s.lyrics]) {
+        const L = Sections.list(s.map, Sections.detect(s.map, cr, en, { lyrics })), got = [];
+        for (const x of L) for (let e = x.a / 8; e < x.b / 8; e++) got[e] = x.label;
+        const ok = s.labelOfEight.filter((l, i) => l === got[i]).length, at = L.map(x => `${x.name}@${x.a / 8}`).join(' ');
+        assert(ok >= (lyrics ? needWords : need), `${bpm} BPM ${lyrics ? 'with' : 'without'} lyrics: ${ok}/${s.labelOfEight.length} eights named right: ${at}`);
+        if (lyrics) assert.strictEqual(L.filter(x => x.label === 'Chorus').length, 4, 'four choruses, the last two back to back: ' + at);
+      }
+    }
+  });
   await t('fit to a length: close to the time, whole sections or eights, the ending kept, joins checked', () => {
     const secs = Sections.detect(sSong.map, sSong.cr, sSong.en);
     for (const target of [60, 50, 45, 100]) {

@@ -14,7 +14,9 @@
   'use strict';
   const NAMES = ['Intro', 'Verse', 'Pre-chorus', 'Chorus', 'Bridge', 'Break', 'Instrumental', 'Drop', 'Outro'];
 
-  /** Loudness (dB) and how much of it is bass (below ~150 Hz, dB relative to the whole) for every beat. */
+  /** Loudness (dB), how much of it is bass (below ~150 Hz, dB relative to the whole) and the sound's colour
+   *  (TB log band levels from 80 Hz up, for telling a full chorus from a thin verse) for every beat. */
+  const TB = 16;
   function energy(ch, sr, beats) {
     const n = ch[0].length, a = Math.exp(-2 * Math.PI * 150 / sr), db = [], low = [];
     let lp = 0, bi = 0, s = 0, sl = 0, c = 0;
@@ -28,7 +30,26 @@
       if (i % 4 === 0) { s += v * v; sl += lp * lp; c++; }
     }
     flush(); while (db.length < beats.length) { db.push(-100); low.push(-30); }
-    return { db, low };
+    return { db, low, tim: colour(ch, sr, beats) };
+  }
+  /** TB band levels (dB) per beat, from short spectra. */
+  function colour(ch, sr, beats) {
+    const N = sr > 30000 ? 2048 : 1024, H = N, fft = Keys.fftOf(N), nb = beats.length, out = new Float32Array(nb * TB), cnt = new Float32Array(nb);
+    const top = Math.min(11000, sr / 2.2), edges = []; for (let q = 0; q <= TB; q++) edges.push(Math.round(80 * Math.pow(top / 80, q / TB) * N / sr));
+    const re = new Float64Array(N), im = new Float64Array(N), band = new Float64Array(TB), n = ch[0].length;
+    let bi = 0;
+    for (let p = Math.max(0, Math.round(beats[0] * sr)); p + N <= n; p += H) {
+      const tc = (p + N / 2) / sr;
+      while (bi + 1 < nb && beats[bi + 1] <= tc) bi++;
+      if (bi === nb - 1 && tc > beats[nb - 1] + 1) break;
+      for (let i = 0; i < N; i++) { let v = 0; for (const d of ch) v += d[p + i]; re[i] = v / ch.length * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)); im[i] = 0; }
+      fft(re, im); band.fill(0);
+      for (let q = 0; q < TB; q++) for (let k = edges[q]; k < Math.max(edges[q] + 1, edges[q + 1]); k++) band[q] += re[k] * re[k] + im[k] * im[k];
+      for (let q = 0; q < TB; q++) out[bi * TB + q] += 10 * Math.log10(band[q] + 1e-10);
+      cnt[bi]++;
+    }
+    for (let i = 0; i < nb; i++) for (let q = 0; q < TB; q++) out[i * TB + q] = cnt[i] ? out[i * TB + q] / cnt[i] : (i ? out[(i - 1) * TB + q] : -100);
+    return out;
   }
 
   /** The song's 8-counts: the beat each starts on (a pickup joins the first). */
@@ -39,74 +60,243 @@
     return st;
   }
 
-  /** How alike two 8-counts are (0..1): harmony, loudness and bass. */
+  /** What every 8-count sounds like: its chords beat by beat (so the same progression in the same order matches),
+   *  its colour, loudness and bass. */
   function features(map, chroma, en) {
-    const st = eights(map), B = map.beats.length;
+    const st = eights(map), B = map.beats.length, P = Counts.layout(map).P;
     return st.map((s, j) => {
-      const e = st[j + 1] ?? B, c = Keys.sum(chroma, s, e);
-      let d = 0, l = 0, k = 0, str = 0; for (let i = s; i < e; i++) { if (en.db[i] > -90) { d += en.db[i]; l += en.low[i]; k++; } str += map.strength[i] || 0; }
-      return { s, e, c, db: k ? d / k : -100, low: k ? l / k : -30, str: str / Math.max(1, e - s) };
+      const e = st[j + 1] ?? B, c = Keys.sum(chroma, s, e), seq = new Float64Array(P * 12), tim = new Float64Array(TB);
+      for (let k = 0; k < P && s + k < e; k++) {
+        const i = s + k; let m = 0, nn = 0;
+        for (let q = 0; q < 12; q++) m += chroma[i * 12 + q] || 0; m /= 12;
+        for (let q = 0; q < 12; q++) { const v = (chroma[i * 12 + q] || 0) - m; seq[k * 12 + q] = v; nn += v * v; }
+        nn = Math.sqrt(nn) || 1; for (let q = 0; q < 12; q++) seq[k * 12 + q] /= nn;
+      }
+      let d = 0, l = 0, k = 0;
+      for (let i = s; i < e; i++) if (en.db[i] > -90) { d += en.db[i]; l += en.low[i]; k++; if (en.tim) for (let q = 0; q < TB; q++) tim[q] += en.tim[i * TB + q]; }
+      if (k) for (let q = 0; q < TB; q++) tim[q] /= k;
+      // colour = shape of the spectrum (the level is counted on its own)
+      let tm = 0; for (let q = 0; q < TB; q++) tm += tim[q]; tm /= TB; for (let q = 0; q < TB; q++) tim[q] -= tm;
+      let br = 0, bw = 0; for (let q = 0; q < TB; q++) { const w = Math.pow(10, (tim[q]) / 20); br += q * w; bw += w; }
+      return { s, e, c, seq, tim, db: k ? d / k : -100, low: k ? l / k : -30, bright: bw ? br / bw : 0 };
     });
   }
-  function sim(a, b) {
-    const h = (Keys.corr(a.c, b.c) + 1) / 2;
-    return 0.45 * h + 0.35 * Math.exp(-Math.abs(a.db - b.db) / 3) + 0.2 * Math.exp(-Math.abs(a.low - b.low) / 3);
+  const cos = (a, b) => { let ab = 0, aa = 0, bb = 0; for (let i = 0; i < a.length; i++) { ab += a[i] * b[i]; aa += a[i] * a[i]; bb += b[i] * b[i]; } return aa > 0 && bb > 0 ? ab / Math.sqrt(aa * bb) : 0; };
+  const dist = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += (a[i] - b[i]) ** 2; return Math.sqrt(s / a.length); };
+
+  /** How alike every two 8-counts are, 0..1: S (as heard), R (rank in this song: 0.9 = more alike than 90% of
+   *  the pairs, so a song that is one groove all through still shows which parts come back) and T (only the sound:
+   *  instruments and loudness; chords change every 8 inside a section, the band changes at its edges). */
+  function similarity(F) {
+    const n = F.length, td = [];
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) td.push(dist(F[i].tim, F[j].tim));
+    td.sort((p, q) => p - q);
+    const tScale = Math.max(0.5, td[Math.floor(td.length / 2)] || 1);
+    const S = F.map(() => new Float64Array(n)), T = F.map(() => new Float64Array(n));
+    const vals = [];
+    for (let i = 0; i < n; i++) for (let j = i; j < n; j++) {
+      const h = Math.max(0, cos(F[i].seq, F[j].seq)), t = Math.exp(-dist(F[i].tim, F[j].tim) / tScale), d = Math.exp(-Math.abs(F[i].db - F[j].db) / 4);
+      S[i][j] = S[j][i] = 0.55 * h + 0.3 * t + 0.15 * d;
+      T[i][j] = T[j][i] = 0.65 * t + 0.35 * d;
+      if (j > i) vals.push(S[i][j]);
+    }
+    vals.sort((p, q) => p - q);
+    const rank = v => { let lo = 0, hi = vals.length; while (lo < hi) { const m = (lo + hi) >> 1; if (vals[m] < v) lo = m + 1; else hi = m; } return vals.length ? lo / vals.length : 0; };
+    const R = S.map((row, i) => row.map((v, j) => (i === j ? 1 : rank(v))));
+    return { S, R, T };
   }
 
-  /** Find the sections: split the 8-counts where the music changes (most sections are 2 or 4 eights), group the
-   *  sections that sound alike, and name them. Returns [{ t, label }]. */
-  function detect(map, chroma, en) {
+  /** The words sung in every 8-count, and which lines come back later in the song (choruses repeat their words,
+   *  verses don't). lyrics = [{ t (song seconds), text }]. */
+  function wordsOf(F, map, lyrics) {
+    if (!lyrics || !lyrics.length) return null;
+    const norm = s => String(s).toLowerCase().replace(/[^a-z0-9\u00c0-\u024f\u0400-\u04ff ]+/g, '').replace(/\s+/g, ' ').trim();
+    const B = map.beats, startT = j => (j === 0 ? -Infinity : B[F[j].s]), endT = j => (j + 1 < F.length ? B[F[j + 1].s] : Infinity);
+    const per = F.map(() => []), times = new Map();
+    for (const l of lyrics) {
+      const w = norm(l.text); if (!w) continue;
+      // a line sung just before the 1 (a pickup) belongs to the 8 it leads into
+      const t = l.t + 0.25 * (B.length > 1 ? (B[B.length - 1] - B[0]) / (B.length - 1) : 0.5);
+      let j = 0; while (j + 1 < F.length && t >= startT(j + 1)) j++;
+      if (t < endT(j)) { per[j].push(w); times.set(w, (times.get(w) || 0) + 1); }
+    }
+    if (!per.some(x => x.length)) return null;
+    return per.map(ws => ({ sung: ws.length > 0, lines: ws, rep: ws.length ? ws.filter(w => times.get(w) > 1).length / ws.length : 0 }));
+  }
+
+  /** Find the sections: split the song at whole 8-counts where the music changes or where a passage that comes back
+   *  starts or ends (most sections are 2, 4 or 8 eights), group the sections that come back, and name them from what
+   *  they do in the song. opts.lyrics (timed lines) helps: a chorus comes back with the same words, a verse with new
+   *  ones, and an instrumental has none. Returns [{ t, label }]. */
+  function detect(map, chroma, en, opts = {}) {
     const F = features(map, chroma, en), n = F.length;
     if (n < 3) return [{ t: 0, label: 'Song' }];
-    const S = F.map(a => F.map(b => sim(a, b)));
-    // dynamic programming: segments of 1..8 eights, scored by how alike their eights are and how different from
-    // their neighbours; whole 2s and 4s are what songs are made of
-    const shape = { 1: -0.10, 2: 0.06, 3: -0.02, 4: 0.10, 5: -0.05, 6: 0.0, 7: -0.08, 8: 0.04 };
-    const within = (a, b) => { if (b - a < 2) return 0.62; let s = 0, k = 0; for (let i = a; i < b; i++) for (let j = i + 1; j < b; j++) { s += S[i][j]; k++; } return s / k; };
-    const edge = i => { if (i <= 0 || i >= n) return 0; let s = 0, k = 0; for (let a = Math.max(0, i - 2); a < i; a++) for (let b = i; b < Math.min(n, i + 2); b++) { s += S[a][b]; k++; } return 1 - s / k; };
+    const { S, R, T } = similarity(F), W = wordsOf(F, map, opts.lyrics);
+    const at = (M, i, j) => (i >= 0 && j >= 0 && i < n && j < n ? M[i][j] : 0);
+    // 1) where the band changes: the eights just before b sound unlike those just after (a checkerboard look)
+    const change = new Float64Array(n + 1);
+    for (let b = 1; b < n; b++) {
+      let x = 0, w = 0, k = 0, kw = 0;
+      for (let p = Math.max(0, b - 2); p < b; p++) for (let q = b; q < Math.min(n, b + 2); q++) { x += T[p][q]; k++; }
+      for (const [p, q] of [[b - 2, b - 1], [b, b + 1]]) if (p >= 0 && q < n) { w += T[p][q]; kw++; }
+      change[b] = Math.max(0, (kw ? w / kw : 1) - x / k);
+    }
+    // 2) where what the music repeats changes: the eights just before b come back in other places than the eights
+    //    just after (a verse is like the other verses, a chorus like the other choruses), compared over 2 and 4 eights
+    const rep = new Float64Array(n + 1);
+    const pearson = (x, y) => { const m = x.length; let mx = 0, my = 0; for (let i = 0; i < m; i++) { mx += x[i]; my += y[i]; } mx /= m; my /= m; let sxy = 0, sxx = 0, syy = 0; for (let i = 0; i < m; i++) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) ** 2; syy += (y[i] - my) ** 2; } return sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0; };
+    for (let b = 1; b < n; b++) {
+      let sum = 0, k = 0;
+      for (const w of [2, 4]) {
+        if (b - w < 0 && b + w > n) continue;
+        const lo = Math.max(0, b - w), hi = Math.min(n, b + w), x = [], y = [];
+        for (let j = 0; j < n; j++) {
+          if (j >= lo - 1 && j < hi + 1) continue;
+          let l = 0, r = 0; for (let i = lo; i < b; i++) l += R[i][j]; for (let i = b; i < hi; i++) r += R[i][j];
+          x.push(l / (b - lo)); y.push(r / (hi - b));
+        }
+        if (x.length >= 4) { sum += (1 - pearson(x, y)) / 2; k++; }
+      }
+      rep[b] = k ? sum / k : 0;
+    }
+    //    and where a run of alike eights (a stripe in the picture of the song) begins or ends at b and somewhere else
+    const stripe = new Float64Array(n + 1);
+    for (let b = 1; b < n; b++) {
+      let sum = 0;
+      for (let j = 0; j < n; j++) {
+        if (Math.abs(j - b) < 2) continue;
+        const on = Math.min(at(R, b, j), at(R, b + 1, j + 1)), before = at(R, b - 1, j - 1);
+        const end = Math.min(at(R, b - 1, j - 1), at(R, b - 2, j - 2)), after = at(R, b, j);
+        sum += Math.max(0, on - before - 0.15) + Math.max(0, end - after - 0.15);
+      }
+      stripe[b] = sum;
+    }
+    const norm = a => { let m = 0; for (const v of a) m = Math.max(m, v); return m > 0 ? a.map(v => v / m) : a; };
+    const cN = norm(change), rN = (r1 => norm(rep).map((v, i) => 0.5 * v + 0.5 * r1[i]))(norm(stripe));
+    // 3) words: the chorus's lines starting, or singing starting / stopping
+    const wb = new Float64Array(n + 1);
+    if (W) for (let b = 1; b < n; b++) {
+      const p = W[b - 1], q = W[b];
+      if (p.sung !== q.sung) wb[b] = 0.6;
+      else if (p.sung && Math.abs(p.rep - q.rep) >= 0.5) wb[b] = 0.8;
+      else if (p.sung && q.sung && p.rep > 0.5 && q.rep > 0.5 && p.lines[0] !== q.lines[0] && W.some((x, j) => j !== b && x.lines[0] === q.lines[0] && j > 0 && W[j - 1].lines[0] !== q.lines[0] && W[j - 1].rep < 0.5)) wb[b] = 0.5;   // a chorus's first line
+    }
+    const bound = b => (b <= 0 || b >= n ? 0 : 0.55 * cN[b] + 0.45 * rN[b] + wb[b]);
+    // 4) the best cut into sections: strong boundaries, sections of 2, 4 or 8 eights preferred
+    const shape = { 1: -0.25, 2: 0.05, 3: -0.12, 4: 0.12, 5: -0.15, 6: -0.02, 7: -0.15, 8: 0.06 };
     const best = new Float64Array(n + 1).fill(-Infinity), from = new Int32Array(n + 1);
     best[0] = 0;
     for (let b = 1; b <= n; b++) for (let L = 1; L <= 8 && L <= b; L++) {
-      const a = b - L, sc = best[a] + L * (within(a, b) - 0.6) + shape[L] + 0.8 * edge(b) - 0.05;
+      const a = b - L, lastBit = b === n && L < 2 ? 0.2 : 0;   // a short tag at the very end is fine
+      const sc = best[a] + bound(a) - 0.32 + (shape[L] ?? -0.2) + lastBit;
       if (sc > best[b]) { best[b] = sc; from[b] = a; }
     }
     const segs = []; for (let b = n; b > 0; b = from[b]) segs.unshift([from[b], b]);
-    // group alike sections: compare them eight by eight from their starts
-    const alike = (p, q) => { const L = Math.min(p[1] - p[0], q[1] - q[0]); let s = 0; for (let i = 0; i < L; i++) s += S[p[0] + i][q[0] + i]; return s / L; };
-    const group = new Int32Array(segs.length).fill(-1); let g = 0;
+    // a few beats left after the last whole 8 (the last chord ringing) belong to the section before them
+    const P = Counts.layout(map).P;
+    if (segs.length > 1 && segs[segs.length - 1][1] - segs[segs.length - 1][0] === 1 && F[n - 1].e - F[n - 1].s < P / 2) segs.splice(-2, 2, [segs[segs.length - 2][0], n]);
+    // 5) group the sections that come back: compare them eight by eight from their starts (or their ends)
+    const alike = (p, q) => {
+      const lp = p[1] - p[0], lq = q[1] - q[0], L = Math.min(lp, lq);
+      if (L / Math.max(lp, lq) < 0.5) return 0;
+      let s0 = 0, s1 = 0;
+      for (let i = 0; i < L; i++) { s0 += R[p[0] + i][q[0] + i]; s1 += R[p[1] - 1 - i][q[1] - 1 - i]; }
+      return Math.max(s0, s1) / L;
+    };
+    const group = new Int32Array(segs.length).fill(-1), members = [];
     for (let i = 0; i < segs.length; i++) {
-      if (group[i] >= 0) continue; group[i] = g;
-      for (let j = i + 1; j < segs.length; j++) if (group[j] < 0 && alike(segs[i], segs[j]) > 0.8) group[j] = g;
-      g++;
+      let bg = -1, bs = 0;
+      for (let g = 0; g < members.length; g++) { const s = members[g].reduce((t, m) => t + alike(segs[i], segs[m]), 0) / members[g].length; if (s > bs) { bs = s; bg = g; } }
+      if (bg >= 0 && bs > 0.8) { group[i] = bg; members[bg].push(i); } else { group[i] = members.length; members.push([i]); }
     }
-    // name them
-    const loud = segs.map(([a, b]) => { let s = 0; for (let i = a; i < b; i++) s += F[i].db; return s / (b - a); });
-    const songLoud = loud.reduce((s, v) => s + v, 0) / loud.length;
-    const count = new Map(); for (const x of group) count.set(x, (count.get(x) || 0) + 1);
-    const glLoud = new Map(); segs.forEach((_, i) => glLoud.set(group[i], Math.max(glLoud.get(group[i]) ?? -200, loud[i])));
-    const repeated = [...count.keys()].filter(x => count.get(x) > 1);
-    let chorus = -1, verse = -1;
-    for (const x of repeated) if (chorus < 0 || glLoud.get(x) > glLoud.get(chorus)) chorus = x;
-    // the verse: the other section that comes back in the middle of the song
-    const midCount = new Map(); segs.forEach((_, i) => { if (i > 0 && i < segs.length - 1) midCount.set(group[i], (midCount.get(group[i]) || 0) + 1); });
-    for (const x of repeated) if (x !== chorus && (midCount.get(x) || 0) > 1 && (verse < 0 || midCount.get(x) > midCount.get(verse))) verse = x;
-    const labels = segs.map((seg, i) => {
-      const x = group[i], first = i === 0, last = i === segs.length - 1, quiet = loud[i] < songLoud - 2;
-      if (first && x !== chorus && (count.get(x) === 1 || quiet || !midCount.get(x))) return 'Intro';
-      if (last && x !== chorus && (count.get(x) === 1 || quiet || !midCount.get(x))) return 'Outro';
-      if (x === chorus) return 'Chorus';
-      if (x === verse) return 'Verse';
-      if (count.get(x) > 1) return quiet ? 'Break' : 'Instrumental';
-      if (quiet) return 'Break';
-      return i > segs.length / 3 ? 'Bridge' : 'Verse';
+    // the same words in two places make them the same part, whatever the band plays under them
+    const linesOf = ([a, b]) => { const s = new Set(); if (W) for (let i = a; i < b; i++) for (const l of W[i].lines) s.add(l); return s; };
+    if (W) for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
+      if (group[i] === group[j]) continue;
+      const A = linesOf(segs[i]), Bs = linesOf(segs[j]); if (A.size < 2 || Bs.size < 2) continue;
+      let both = 0; for (const l of A) if (Bs.has(l)) both++;
+      if (both / Math.min(A.size, Bs.size) >= 0.6 && alike(segs[i], segs[j]) > 0.55) { const from = group[j], to = group[i]; for (let k = 0; k < segs.length; k++) if (group[k] === from) group[k] = to; }
+    }
+    // 6) name them from what they do
+    const ns = segs.length;
+    const info = segs.map(([a, b], i) => {
+      let db = 0, br = 0, sung = 0, rp = 0, k = 0;
+      for (let e = a; e < b; e++) { db += F[e].db; br += F[e].bright; if (W) { sung += W[e].sung ? 1 : 0; rp += W[e].rep; } k++; }
+      return { i, a, b, g: group[i], db: db / k, bright: br / k, sung: W ? sung / k : null, rep: W ? rp / Math.max(1, sung) : 0 };
     });
-    // the same name next to itself is one section (unless the music clearly starts over)
-    const out = [];
-    let run = 0;
+    const mean = f => info.reduce((s, x) => s + f(x), 0) / ns, sd = f => { const m = mean(f); return Math.sqrt(info.reduce((s, x) => s + (f(x) - m) ** 2, 0) / ns) || 1; };
+    const mDb = mean(x => x.db), sDb = Math.max(1.5, sd(x => x.db)), mBr = mean(x => x.bright), sBr = sd(x => x.bright);
+    for (const x of info) { x.loud = (x.db - mDb) / sDb; x.brz = (x.bright - mBr) / sBr; }
+    const groups = new Map();
+    for (const x of info) { if (!groups.has(x.g)) groups.set(x.g, []); groups.get(x.g).push(x); }
+    const gStat = g => { const xs = groups.get(g); const avg = f => xs.reduce((s, x) => s + f(x), 0) / xs.length; return { n: xs.length, loud: avg(x => x.loud), br: avg(x => x.brz), sung: W ? avg(x => x.sung) : 1, rep: avg(x => x.rep), first: xs[0].i, len: avg(x => x.b - x.a) }; };
+    const inner = x => x.i > 0 && x.i < ns - 1;
+    const repeated = [...groups.keys()].filter(g => groups.get(g).filter(inner).length >= 1 && groups.get(g).length >= 2);
+    let chorus = -1, cs = -Infinity;
+    for (const g of repeated) {
+      const st = gStat(g); if (W && st.sung < 0.3) continue;
+      const sc = 0.9 * st.loud + 0.3 * st.br + 0.35 * Math.min(st.n, 4) + (W ? 2 * st.rep : 0) + (st.len >= 2 ? 0.2 : -0.4) + (st.first === 0 ? -0.5 : 0);
+      if (sc > cs) { cs = sc; chorus = g; }
+    }
+    const before = g => groups.get(g).filter(x => x.i + 1 < ns && info[x.i + 1].g === chorus).length / groups.get(g).length;
+    // a pre-chorus is short, comes back, leads into the chorus and builds up to it (or keeps its words)
+    const pre = new Set();
+    for (const g of repeated) {
+      if (g === chorus) continue;
+      const st = gStat(g); if (st.len > 2.5 || before(g) < 0.5) continue;
+      const xs = groups.get(g).filter(x => x.i > 0), lift = xs.reduce((s, x) => s + x.loud - info[x.i - 1].loud, 0) / Math.max(1, xs.length);
+      if ((W && st.rep >= 0.5) || lift >= 0.2) pre.add(g);
+    }
+    let verse = -1, vs = -Infinity;
+    for (const g of repeated) {
+      if (g === chorus || pre.has(g)) continue;
+      const st = gStat(g); if (W && st.sung < 0.3) continue;
+      const sc = 0.4 * Math.min(st.n, 4) + st.len * 0.15 - 0.3 * st.loud + (W ? 1 - st.rep : 0) + 0.3 * before(g) + (st.first <= 2 ? 0.3 : 0);
+      if (sc > vs) { vs = sc; verse = g; }
+    }
+    const firstChorus = info.findIndex(x => x.g === chorus);
+    const labels = info.map(x => {
+      const first = x.i === 0, last = x.i === ns - 1, quiet = x.loud < -0.8, unsung = W && x.sung < 0.25;
+      if (first && (x.g !== chorus || unsung || !W) && (x.g !== verse || quiet || unsung || groups.get(x.g).length === 1)) return 'Intro';
+      if (last && (x.g !== chorus || unsung || quiet)) return x.g === verse && !quiet && !unsung ? 'Verse' : 'Outro';
+      if (unsung) return quiet ? 'Break' : 'Instrumental';
+      if (x.g === chorus) return 'Chorus';
+      if (pre.has(x.g)) return 'Pre-chorus';
+      if (x.g === verse) return 'Verse';
+      if (quiet && !W) return 'Break';
+      if (groups.get(x.g).length > 1) {
+        if (x.i + 1 < ns && info[x.i + 1].g === chorus && x.b - x.a <= 2) return 'Pre-chorus';
+        return W ? 'Verse' : (x.loud > 0.3 ? 'Instrumental' : 'Verse');
+      }
+      // once only: before the first chorus it's more verse, after it it's the bridge
+      if (x.i + 1 < ns && info[x.i + 1].g === chorus && x.b - x.a <= 2 && firstChorus >= 0 && x.i < firstChorus) return 'Pre-chorus';
+      return firstChorus >= 0 && x.i > firstChorus ? 'Bridge' : 'Verse';
+    });
+    // the same name next to itself is one section, except choruses played back to back: those are cut at the
+    // length the chorus has where it stands alone (or where its words start again)
+    const runs = [];
     segs.forEach(([a, b], i) => {
-      const same = out.length && out[out.length - 1].label === labels[i] && group[i] === group[i - 1] && run + (b - a) <= 8;
-      if (same) run += b - a; else { out.push({ t: map.beats[F[a].s], label: labels[i] }); run = b - a; }
+      const r = runs[runs.length - 1];
+      if (r && r.label === labels[i]) { r.b = b; r.parts.push(a); } else runs.push({ label: labels[i], a, b, parts: [a] });
     });
+    const solo = runs.filter((r, k) => r.label === 'Chorus' && (k === 0 || runs[k - 1].label !== 'Chorus')).map(r => r.b - r.a);
+    const unit = solo.length ? solo.slice().sort((p, q) => solo.filter(v => v === q).length - solo.filter(v => v === p).length || p - q)[0] : 0;
+    const out = [];
+    for (const r of runs) {
+      let starts = [r.a];
+      if (r.label === 'Chorus' && unit && r.b - r.a > unit) {
+        const firstLine = W && W[r.a].lines[0];
+        starts = [];
+        for (let a = r.a; a < r.b; ) {
+          starts.push(a);
+          let next = a + unit;
+          if (firstLine && next < r.b && W[next].lines[0] !== firstLine) for (const e of [next - 1, next + 1]) if (e > a + 1 && e < r.b && W[e].lines[0] === firstLine && r.parts.includes(e)) { next = e; break; }
+          if (r.b - next < 2) break;
+          a = next;
+        }
+      }
+      for (const a of starts) out.push({ t: map.beats[F[a].s], label: r.label });
+    }
     out[0].t = 0;
     return out.map(({ t, label }) => ({ t: +t.toFixed(4), label }));
   }

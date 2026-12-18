@@ -190,8 +190,8 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     const after = await w.evaluate(() => window.SME.secList.map(x => x.a));
     assert.strictEqual(after[1], r1.a + 8, JSON.stringify(after));
     await w.click('#btnUndo');
-    // block: drag the second section to the very end of the song
-    const runs = await w.evaluate(() => window.SME.secRuns()), r = runs[1], mid = (info.B[r.a] + (r.b < info.n ? info.B[r.b] : info.dur)) / 2;
+    // block: drag a section to just before the last one (the second, or the first if the song has only three)
+    const runs = await w.evaluate(() => window.SME.secRuns()), r = runs[runs.length > 3 ? 1 : 0], mid = (info.B[r.a] + (r.b < info.n ? info.B[r.b] : info.dur)) / 2;
     await w.mouse.move(X(mid), box.y + 10); await w.mouse.down(); const last = runs[runs.length - 1]; await w.mouse.move(X(info.B[last.a]) + 2, box.y + 10, { steps: 10 });
     await shot(w, '11b-drag-section'); await w.mouse.up();
     const st = await state();
