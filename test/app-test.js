@@ -108,6 +108,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.mouse.move(p1.x, p1.y); await w.mouse.down(); await w.mouse.move(p2.x, p2.y, { steps: 6 }); await w.mouse.up();
     assert.deepStrictEqual((await state()).sel, { a: 8, b: 15 });
     assert.strictEqual(await w.locator('#edCut').isDisabled(), false);
+    assert(/Chords: /.test(await w.locator('#selInfo').innerText()), 'the chords of the selection');
     await shot(w, '06-eight-selected');
   });
   await t('Delete cuts the eight: one join, the counts and the beat carry on evenly; undo puts it back', async () => {
@@ -118,6 +119,9 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(even(st) < 0.03, 'beats uneven by ' + even(st));
     assert(/1 join/.test(await w.locator('#joinInfo').innerText()));
     assert.strictEqual(await w.evaluate(() => window.SME.checks.length), 1);
+    const th = await w.evaluate(() => window.SME.theory);
+    assert.strictEqual(th.length, 1); assert(/32-count phrase/.test(th[0].text), th[0].text);
+    assert(await w.locator('#joinInfo .theory li').count() >= 1, 'the music theory of the join is shown');
     assert(/major|minor|unclear/.test(await w.locator('#chipKey').innerText()));
     await shot(w, '07-cut');
     await w.click('#btnUndo');

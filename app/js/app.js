@@ -216,11 +216,14 @@
       S.chroma = Keys.chroma(S.song.srcCh, S.song.src.sampleRate, S.srcMap.beats);
       S.keys = Keys.sections(S.srcMap, S.chroma);
       S.energy = Sections.energy(S.song.srcCh, S.song.src.sampleRate, S.srcMap.beats);
+      S.chords = Theory.chords(S.chroma, S.srcMap);
       // sections the app found itself are found again by a newer finder (the teacher's own names are kept)
       if (!S.sections || (S.secAuto && S.secAuto < SEC_VERSION)) { S.sections = autoSections(); S.secAuto = SEC_VERSION; save(); }
     }
     S.secList = Sections.list(S.srcMap, S.sections);
     S.checks = Keys.checkJoins(S.srcMap, S.chroma, S.edit);
+    S.theory = Theory.joins(S.srcMap, S.chords, S.keys, S.edit, S.secList, srcLyrics());
+    S.ending = endingOf(S.edit);
     const d = Edit.deriveMap(S.srcMap, S.edit, S.song.src.duration);
     S.map = d.map; S.srcIndex = d.srcIndex;
     const key = JSON.stringify(S.edit);
@@ -270,11 +273,12 @@
     $('songMeta').textContent = `${edited ? `edited ${fmt(S.song.duration, 0)}, was ${fmt(b.duration, 0)}` : fmt(b.duration, 0)} · ${b.numberOfChannels === 1 ? 'mono' : 'stereo'} · ${(b.sampleRate / 1000).toFixed(b.sampleRate % 1000 ? 1 : 0)} kHz`;
     $('tLen').textContent = fmt(S.song.duration);
     const nj = S.joins.length;
-    const bad = S.checks.filter(c => c.clash || c.jump);
-    $('joinInfo').innerHTML = !edited ? 'No edits yet. The original song file is never changed.'
+    const bad = S.checks.filter(c => c.clash || c.jump), weak = (S.theory || []).filter(weakJoin);
+    $('joinInfo').innerHTML = (!edited ? 'No edits yet. The original song file is never changed.'
       : !nj ? '<b>A fade-out ending.</b>' : `<b>${nj} join${nj === 1 ? '' : 's'}</b>${S.edit.fadeOut ? ' and a fade-out ending' : ''}. Each join is on the beat, just before the drum hit.`
-        + (bad.length ? bad.slice(0, 2).map(c => `<span class="join-warn">${warnText(c)}</span>`).join('') : nj ? ' The keys and the tempo match at every join.' : '');
-    $('edTry').hidden = !bad.length;
+        + (bad.length ? bad.slice(0, 2).map(c => `<span class="join-warn">${warnText(c)}</span>`).join('') : nj ? ' The keys and the tempo match at every join.' : ''))
+      + theoryHtml();
+    $('edTry').hidden = !bad.length && !weak.length;
     showFit();
     $('edHear').disabled = !nj; $('edOriginal').disabled = !edited;
     $('undoLabel').textContent = S.undo.length ? 'Undo: ' + S.undo[S.undo.length - 1].label : '';
@@ -299,6 +303,13 @@
     $('btnZoomOut').disabled = S.view.zoom === ZOOMS.length - 1; $('btnZoomIn').disabled = S.view.zoom === 0;
     selInfo(); draw();
   }
+  /** What music theory says about each join (the chords either side, the phrase, the words) and the ending. */
+  function theoryHtml() {
+    const T = S.theory || [], rows = T.slice(0, 6).map(j => `<li class="${weakJoin(j) ? 'weak' : ''}"><b class="mono">${fmt(j.t, 0)}</b> ${esc(j.text)}.</li>`);
+    if (T.length > 6) rows.push(`<li>and ${T.length - 6} more join${T.length - 6 > 1 ? 's' : ''}.</li>`);
+    if (S.ending && S.ending.text) rows.push(`<li class="${S.ending.home ? '' : 'weak'}"><b>Ending</b> ${esc(S.ending.text)}${S.ending.home ? '.' : '. Try ending one 8 earlier or later, or use a fade-out.'}</li>`);
+    return rows.length ? `<ul class="theory">${rows.join('')}</ul>` : '';
+  }
   function warnText(c) {
     const at = fmt(c.t, 0);
     if (c.clash) return `<b>The join at ${at}</b> goes ${c.keyA >= 0 && c.keyB >= 0 && c.keyA !== c.keyB ? `from ${Keys.keyName(c.keyA)} into ${Keys.keyName(c.keyB)}` : 'into music in a different key'}: it may sound like a sudden key change.`;
@@ -310,6 +321,13 @@
     const si = S.srcIndex[i], st = S.keys.starts;
     let lo = 0, hi = st.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (st[m] <= si) lo = m; else hi = m - 1; }
     return S.keys.key[lo];
+  }
+  /** The chords of edited beats a..b, each named once as it changes: "C  G  Am  F". */
+  function chordRun(a, b) {
+    if (!S.chords) return '';
+    const out = []; let prev = -2;
+    for (let i = a; i <= b; i++) { const c = S.chords[srcBeat(i)]; if (c !== prev && c >= 0) out.push(Theory.name(c)); prev = c; if (out.length > 12) { out.push('…'); break; } }
+    return out.join('  ');
   }
   const countPhrases = () => { let n = 0; for (let i = 0; i < S.lay.count.length; i++) if (S.lay.count[i] === 1 && S.lay.phrase[i] >= 0) n++; return n; };
   function fmt(t, dec = 1) { t = Math.max(0, t); const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(dec).padStart(dec ? 3 + dec : 2, '0')}`; }
@@ -325,6 +343,12 @@
     let txt = `<b>${phraseName(a)}, count ${S.lay.count[a]}</b> to <b>${phraseName(b)}, count ${S.lay.count[b]}</b>: ${n} counts, ${(t1 - t0).toFixed(1)} s.`;
     if (n % P) txt += ` <br>That isn't whole ${word}-counts: cutting it would move every later 1 by ${n % P} count${n % P > 1 ? 's' : ''}.`;
     else txt += ` <br>That's ${n / P} whole ${word}-count${n / P > 1 ? 's' : ''}, so every later 1 stays on a 1.`;
+    const ch = chordRun(a, b); if (ch) txt += ` <br>Chords: <span class="mono">${ch}</span>.`;
+    if (S.chords && !(n % P) && S.lay.count[a] === 1) {
+      const ph = Theory.phrases(S.srcMap, S.secList), sa = srcBeat(a), sb = b + 1 < S.map.beats.length ? srcBeat(b + 1) : -1;
+      if (ph.has(sa) && (sb < 0 || ph.has(sb))) txt += ' It is whole 32-count phrases, the safest kind of cut.';
+      else if (n % (4 * P)) txt += ` Not a whole 32-count phrase (four ${word}s): dancers and listeners feel phrases, so cutting four ${word}s at a time is safest.`;
+    }
     el.innerHTML = txt;
   }
 
@@ -349,10 +373,19 @@
   // ---------- sections ----------
   const SEC_VERSION = 2;   // the section finder; sections found by an older one are found again
   /** The app's own guess at the sections, from the music and (when the song has timed lyrics) the words. */
-  function autoSections() {
-    const L = S.lyrics && S.lyrics.lines && S.lyrics.lines.length ? S.lyrics.lines.map(l => ({ t: l.t + (S.lyrics.shift || 0), text: l.text })) : null;
-    return Sections.detect(S.srcMap, S.chroma, S.energy, { lyrics: L });
+  /** The lyric lines in song time (with the teacher's nudge), or null. */
+  const srcLyrics = () => S.lyrics && S.lyrics.lines && S.lyrics.lines.length ? S.lyrics.lines.map(l => ({ t: l.t + (S.lyrics.shift || 0), text: l.text })) : null;
+  function autoSections() { return Sections.detect(S.srcMap, S.chroma, S.energy, { lyrics: srcLyrics() }); }
+  /** How an edit that stops before the song's own end (without a fade) ends: on the home chord or not. */
+  function endingOf(edit) {
+    const last = edit.segs[edit.segs.length - 1];
+    if (!last || edit.fadeOut || last.t1 >= S.song.src.duration - 0.5) return null;
+    return Theory.ending(S.srcMap, S.chords, S.keys, last.t1);
   }
+  /** Extra score for an edit's joins from music theory (lower is better), for fit and "try another spot". */
+  const theoryCost = edit => Theory.joins(S.srcMap, S.chords, S.keys, edit, S.secList, srcLyrics()).reduce((a, j) => a + j.penalty, 0) + ((e => e && !e.home ? 3 : 0)(endingOf(edit)));
+  /** A join that music theory flags: a jolt between chords, or a sung line cut in the middle. */
+  const weakJoin = j => j && (j.motion.score < 0.4 || j.line);
   const SEC_COL = { Intro: '#6B7390', Verse: '#19A7BC', 'Pre-chorus': '#F07B24', Chorus: '#E8508A', Bridge: '#9A6BF7', Break: '#F5B83D', Instrumental: '#45A852', Drop: '#FF5D5D', Outro: '#6B7390' };
   const secCol = label => SEC_COL[label] || '#8F89FF';
   /** The section (index into S.secList) that edited beat i comes from. */
@@ -685,7 +718,7 @@
   function makeFit() {
     const target = parseTime($('fitTime').value);
     if (!(target > 5)) { $('fitInfo').innerHTML = '<b>Type a time like 2:30.</b>'; return; }
-    fitOptions = Sections.fit(S.srcMap, S.chroma, S.sections, S.song.src.duration, target, { max: 4 }); fitIdx = 0;
+    fitOptions = Sections.fit(S.srcMap, S.chroma, S.sections, S.song.src.duration, target, { max: 4, judge: theoryCost }); fitIdx = 0;
     if (!fitOptions.length) { $('fitInfo').innerHTML = '<b>No good fit.</b> Try a time closer to the song\'s length.'; return; }
     useFit(0);
   }
@@ -740,9 +773,12 @@
     },
     original: () => applyEdit(() => Edit.whole(S.song.src.duration), 'back to the original song'),
     another: () => {
-      const bad = S.checks.filter(c => c.clash || c.jump); if (!bad.length) return;
+      const bad = S.checks.filter((c, q) => c.clash || c.jump || weakJoin((S.theory || [])[q])); if (!bad.length) return;
       const t = now(), c = bad.find(b => b.t >= t - 3) || bad[0];
-      const alt = Keys.anotherSpot(S.srcMap, S.chroma, S.edit, c.index);
+      const one = e => Theory.joins(S.srcMap, S.chords, S.keys, e, S.secList, srcLyrics())[c.index - 1];
+      const before = one(S.edit);
+      let alt = Keys.anotherSpot(S.srcMap, S.chroma, S.edit, c.index, [], { cost: e => one(e).penalty });
+      if (alt && !(c.clash || c.jump) && before && one(alt.edit).penalty >= before.penalty) alt = null;
       if (!alt) { flash(`No better spot within 4 ${S.lay.P === 6 ? 'six' : 'eight'}s of the join at ${fmt(c.t, 0)}. Undo it, or pick another place.`); return; }
       applyEdit(() => alt.edit, `move the join ${Math.abs(alt.shift)} ${S.lay.P === 6 ? 'six' : 'eight'}${Math.abs(alt.shift) > 1 ? 's' : ''} ${alt.shift > 0 ? 'later' : 'earlier'}`);
       const j = S.joins[c.index - 1]; if (j) { S.view.start = j.t - span() / 2; viewClamp(); play(Math.max(0, j.t - 2.5)); }
@@ -980,14 +1016,27 @@
       }
       g.textAlign = 'center'; g.textBaseline = 'alphabetic';
     }
+    // chord names where the chord changes
+    if (S.chords && !dense) {
+      g.font = `700 ${11 * d}px "JetBrains Mono", monospace`; g.textAlign = 'left'; g.textBaseline = 'middle';
+      const cy = waveTop + (S.lyrPlaced && S.lyrPlaced.length ? 30 : 10) * d; let lastX = -1e9, prev = -2;
+      for (let i = Math.max(0, first - 1); i <= last; i++) {
+        const c = S.chords[S.srcIndex[i]], xi = x(B[i]);
+        if (c === prev) continue; prev = c; if (c < 0 || xi < lastX) continue;
+        const txt = Theory.name(c), w = g.measureText(txt).width + 8 * d;
+        g.fillStyle = 'rgba(14,16,24,.7)'; g.fillRect(xi + 2 * d, cy - 7 * d, w, 14 * d);
+        g.fillStyle = '#9FE3EE'; g.fillText(txt, xi + 6 * d, cy); lastX = xi + w + 6 * d;
+      }
+      g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    }
     // joins: where two pieces of the song meet
     for (let q = 0; q < S.joins.length; q++) {
-      const j = S.joins[q], ck = S.checks[q] || {}, warn = ck.clash || ck.jump, col = warn ? '#F5B83D' : '#E9ECF5';
+      const j = S.joins[q], ck = S.checks[q] || {}, th = (S.theory || [])[q], warn = ck.clash || ck.jump || weakJoin(th), col = warn ? '#F5B83D' : '#E9ECF5';
       const xj = x(j.t); if (xj < -20 * d || xj > W + 20 * d) continue;
       g.strokeStyle = col; g.globalAlpha = 0.8; g.lineWidth = 1.5 * d; g.setLineDash([3 * d, 4 * d]);
       g.beginPath(); g.moveTo(xj, waveTop); g.lineTo(xj, H); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
       g.fillStyle = col; g.beginPath(); g.moveTo(xj - 6 * d, H); g.lineTo(xj, H - 8 * d); g.lineTo(xj + 6 * d, H); g.fill();
-      g.font = `600 ${10.5 * d}px Inter, sans-serif`; g.textAlign = 'left'; g.fillText(ck.clash ? 'JOIN · KEY CHANGE?' : ck.jump ? 'JOIN · TEMPO?' : 'JOIN', xj + 8 * d, H - 3 * d); g.textAlign = 'center';
+      g.font = `600 ${10.5 * d}px Inter, sans-serif`; g.textAlign = 'left'; g.fillText(ck.clash ? 'JOIN · KEY CHANGE?' : ck.jump ? 'JOIN · TEMPO?' : th && th.line ? 'JOIN · CUTS WORDS' : th && th.motion.score < 0.4 ? 'JOIN · CHORDS?' : th && th.chordA >= 0 && th.chordB >= 0 ? `JOIN · ${Theory.name(th.chordA)} → ${Theory.name(th.chordB)}` : 'JOIN', xj + 8 * d, H - 3 * d); g.textAlign = 'center';
     }
     if (secDrag && secDrag.moved) {
       const r = secDrag.run; g.fillStyle = 'rgba(143,137,255,.16)'; g.fillRect(x(runT0(r)), band, x(runT1(r)) - x(runT0(r)), H - band);
@@ -1020,7 +1069,7 @@
       let lo = 0, hi = 0; for (let k = Math.floor(px * per); k < Math.floor((px + 1) * per); k++) { if (pk.mn[k] < lo) lo = pk.mn[k]; if (pk.mx[k] > hi) hi = pk.mx[k]; }
       g.fillStyle = px / W * dur < now() ? '#8F89FF' : '#4a5470'; g.fillRect(px, mid - hi * h, 1, Math.max(1, (hi - lo) * h));
     }
-    S.joins.forEach((j, q) => { const ck = S.checks[q] || {}; g.fillStyle = ck.clash || ck.jump ? '#F5B83D' : '#E9ECF5'; g.fillRect(x(j.t) - d, 0, 2 * d, 6 * d); });
+    S.joins.forEach((j, q) => { const ck = S.checks[q] || {}; g.fillStyle = ck.clash || ck.jump || weakJoin((S.theory || [])[q]) ? '#F5B83D' : '#E9ECF5'; g.fillRect(x(j.t) - d, 0, 2 * d, 6 * d); });
     if (S.edit.fadeOut) { const xf = x(S.song.duration - S.edit.fadeOut); const gr = g.createLinearGradient(xf, 0, W, 0); gr.addColorStop(0, 'rgba(14,17,25,0)'); gr.addColorStop(1, 'rgba(14,17,25,.75)'); g.fillStyle = gr; g.fillRect(xf, 0, W - xf, H - strip); }
     const xa = x(S.view.start), xb = x(S.view.start + span());
     g.strokeStyle = 'rgba(233,236,245,.8)'; g.lineWidth = 1.5 * d; g.strokeRect(xa, 1, xb - xa, H - 2); g.fillStyle = 'rgba(233,236,245,.07)'; g.fillRect(xa, 0, xb - xa, H);

@@ -220,6 +220,36 @@ const refDir = path.join(R, 'test', 'ref');
       }
     }
   });
+  await t('music theory: chords on every beat of a made-up song, chord moves, 32-count phrases, cut words, endings', () => {
+    const Theory = require(path.join(R, 'app', 'js', 'theory.js')), Syn = require('./synth-song.js');
+    const NOTE = { C: 0, 'C#': 1, D: 2, Eb: 3, E: 4, F: 5, 'F#': 6, G: 7, Ab: 8, A: 9, Bb: 10, B: 11 };
+    for (const [form, bpm] of [[Syn.POP, 120], [Syn.ROCK, 100]]) {
+      const s = Syn.make(form, { bpm }), cr = Keys.chroma(s.ch, s.sr, s.map.beats), ch = Theory.chords(cr, s.map), truth = [];
+      for (const [, e, o] of form) for (let x = 0; x < e * 8; x++) { const m = o.chords[Math.floor(x / 4) % o.chords.length].match(/^([A-G][b#]?)(m?)$/); truth.push(NOTE[m[1]] + (m[2] ? 12 : 0)); }
+      const ok = truth.filter((c, i) => ch[i] === c).length;
+      assert(ok >= 0.85 * truth.length, `${bpm} BPM: ${ok}/${truth.length} chords right`);
+      if (form === Syn.POP) {
+        const keys = Keys.sections(s.map, cr), secs = Sections.list(s.map, Sections.detect(s.map, cr, Sections.energy(s.ch, s.sr, s.map.beats))), B = s.map.beats;
+        // a cut of four whole 8s from a section start is on a phrase; one that starts on the 2nd 8 is not
+        const a = secs[1].a, onP = { segs: [{ t0: 0, t1: B[a] }, { t0: B[a + 32], t1: s.duration }], fadeOut: 0 };
+        const mid = { segs: [{ t0: 0, t1: B[a + 8] }, { t0: B[a + 40], t1: s.duration }], fadeOut: 0 };
+        const j1 = Theory.joins(s.map, ch, keys, onP, secs, null)[0], j2 = Theory.joins(s.map, ch, keys, mid, secs, null)[0];
+        assert(j1.phraseA && j1.phraseB && /on a 32-count phrase/.test(j1.text), j1.text);
+        assert(!(j2.phraseA && j2.phraseB) && j2.penalty > j1.penalty - 4 * (1 - j1.motion.score) + 1, j2.text);
+        // a cut in the middle of a sung line is flagged
+        const L = s.lyrics, line = L.find(l => l.text && l.t > B[a + 8]), t = line.t + 1;
+        const wordsCut = Theory.joins(s.map, ch, keys, { segs: [{ t0: 0, t1: t }, { t0: t + 8, t1: s.duration }], fadeOut: 0 }, secs, L)[0];
+        assert(wordsCut.line && /cuts the sung line/.test(wordsCut.text), wordsCut.text);
+      }
+    }
+    // chord names, numerals and moves
+    assert.strictEqual(Theory.name(18), 'F♯m'); assert.strictEqual(Theory.roman(21, 0), 'vi'); assert.strictEqual(Theory.roman(10, 0), '♭VII');
+    assert.strictEqual(Theory.roman(16, 21), 'v'); assert.strictEqual(Theory.roman(4, 21), 'V');
+    assert(/resolves home/.test(Theory.motion(7, 0, 0).text) && Theory.motion(7, 0, 0).score === 1);
+    assert(/amen/.test(Theory.motion(5, 0, 0).text));
+    assert(Theory.motion(1, 6 + 12, 0).score < 0.4, 'two chords from outside the key');
+    assert(Theory.motion(0, 21, 0).score >= 0.8, 'relative chords');
+  });
   await t('fit to a length: close to the time, whole sections or eights, the ending kept, joins checked', () => {
     const secs = Sections.detect(sSong.map, sSong.cr, sSong.en);
     for (const target of [60, 50, 45, 100]) {

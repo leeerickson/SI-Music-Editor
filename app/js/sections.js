@@ -338,7 +338,7 @@
       const len = Edit.length(e), checks = Keys.checkJoins(src, chroma, e);
       const bad = checks.filter(c => c.clash || c.jump).length;
       const off = Math.abs(len - target);
-      const score = off + 4 * checks.length + 25 * bad + (fadeAt != null ? 6 : 0) + (keep[0] !== 0 ? 10 : 0) + extra;
+      const score = off + 4 * checks.length + 25 * bad + (fadeAt != null ? 6 : 0) + (keep[0] !== 0 ? 10 : 0) + extra + (opts.judge ? opts.judge(e) : 0);
       results.push({ edit: e, length: len, score, joins: checks.length, bad, keep, trims, fade: fadeAt != null });
     };
     const intro = secs[0] && /intro/i.test(secs[0].label) ? 0 : -1;

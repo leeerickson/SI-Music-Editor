@@ -165,7 +165,7 @@
   /** The same edit with join k (between piece k-1 and piece k) moved by whole 8-counts, both sides together, so the
    *  same amount of music is cut, moved or repeated: the nearest spot (up to 4 8-counts away) that sounds right.
    *  `skip` lists shifts already tried. Returns { edit, shift } or null. */
-  function anotherSpot(src, cr, edit, k, skip = []) {
+  function anotherSpot(src, cr, edit, k, skip = [], opts = {}) {
     const B = src.beats, P = Counts.layout(src).P, A = edit.segs[k - 1], Bs = edit.segs[k];
     const idx = t => { let lo = 0, hi = B.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (B[m] < t - 1e-6) lo = m + 1; else hi = m; } return Math.abs(B[lo] - t) < 1e-4 ? lo : -1; };
     const e = idx(A.t1), s = idx(Bs.t0);
@@ -183,7 +183,7 @@
       if (ed.segs.length !== Edit.tidy(ed.segs.map(x => ({ ...x }))).length) continue;   // would undo the edit
       const j = checkJoins(src, cr, ed)[k - 1];
       if (j.clash || j.jump) continue;
-      const score = j.sim - 0.02 * Math.abs(d);
+      const score = j.sim - 0.02 * Math.abs(d) - (opts.cost ? 0.05 * opts.cost(ed) : 0);   // opts.cost: music theory
       if (!best || score > best.score) best = { edit: ed, shift: d, score };
     }
     return best && { edit: best.edit, shift: best.shift };
