@@ -253,7 +253,8 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(Math.abs(await w.evaluate(() => window.SME.lyrPlaced[0].t) - t0 - 1) < 1e-6, 'moved a second later');
     assert(/later by 1\.0 s/.test(await w.locator('#lyrShiftInfo').innerText()));
     await w.click('#lyrEarlier', { modifiers: ['Shift'] });
-    await w.locator('.lyr-line').first().click(); await w.waitForTimeout(400);
+    await w.locator('.lyr-line').first().click();
+    await w.waitForFunction(() => document.querySelectorAll('.lyr-line.now').length === 1, null, { timeout: 5000 }).catch(() => {});
     assert(await w.locator('.lyr-line.now').count() === 1, 'the playing line is lit'); await w.evaluate(() => window.SME.stop());
     await w.evaluate(() => { const S = window.SME; S.view.zoom = 3; S.view.start = 0; S.refresh(); document.querySelector('main').scrollTo(0, 0); });
     // the lyrics lane: every line as a bar along the bottom of the counts, in the edited song's time
