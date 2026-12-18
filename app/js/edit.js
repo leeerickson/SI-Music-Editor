@@ -20,12 +20,13 @@
     const c = { segs: e.segs.map(s => ({ t0: s.t0, t1: s.t1 })), fadeOut: e.fadeOut || 0 };
     if (e.fadeIn) c.fadeIn = e.fadeIn;
     if (e.vol && e.vol.length) c.vol = e.vol.map(v => ({ ...v }));
+    if (e.blur && e.blur.length) c.blur = e.blur.map(v => ({ ...v }));
     if (e.tx && Object.keys(e.tx).length) c.tx = JSON.parse(JSON.stringify(e.tx));
     if (e.endTx && e.endTx.type) c.endTx = { ...e.endTx };
     return c;
   }
   const length = e => e.segs.reduce((s, g) => s + g.t1 - g.t0, 0);
-  const isWhole = (e, duration) => e.segs.length === 1 && e.segs[0].t0 < EPS && Math.abs(e.segs[0].t1 - duration) < EPS && !e.fadeOut && !e.fadeIn && !(e.vol && e.vol.length) && !(e.endTx && e.endTx.type);
+  const isWhole = (e, duration) => e.segs.length === 1 && e.segs[0].t0 < EPS && Math.abs(e.segs[0].t1 - duration) < EPS && !e.fadeOut && !e.fadeIn && !(e.vol && e.vol.length) && !(e.blur && e.blur.length) && !(e.endTx && e.endTx.type);
 
   // ---------- transitions ----------
   /** The ways a join (or the ending) can change over. beats: how many beats before the join it takes (the counts never move). */
@@ -242,6 +243,9 @@
     }
     if (endTx) plan[segs.length - 1].fx = { type: endTx.type, beats: endTx.beats || TX[endTx.type].beats, end: true };
     const tails = [], vol = edit.vol && edit.vol.length ? edit.vol : null;
+    // words blurred out: each is the song with that spot covered, ready to cross in and out
+    const blurs = edit.blur && edit.blur.length ? edit.blur.map(b => blurBlock(ch, sr, b, beatLen)).filter(Boolean) : null;
+    const bMin = blurs ? Math.min(...blurs.map(b => b.a)) : 0, bMax = blurs ? Math.max(...blurs.map(b => b.a + b.n)) : 0;
     for (let k = 0; k < segs.length; k++) {
       const s = segs[k], p = plan[k], len = s.t1 - s.t0;
       // this piece sounds from (its start + inCut - inFade) to (its end + outCut), in its own time
@@ -268,6 +272,7 @@
         if (g0 !== 1) { const r = i - (ia + fadeInN); g *= r <= 0 ? g0 : r >= rampN ? 1 : g0 + (1 - g0) * (0.5 - 0.5 * Math.cos(Math.PI * r / rampN)); }
         if (vol) { const v = volAt(vol, si / sr); if (v) g *= Math.pow(10, v / 20); }
         if (i >= r0 && fx.dry) { for (let c = 0; c < nc; c++) out[c][i] += fx.dry[c][i - r0] * g; }
+        else if (blurs && si >= bMin && si < bMax) { for (let c = 0; c < nc; c++) out[c][i] += blurRead(blurs, ch, c, si) * g; }
         else for (let c = 0; c < nc; c++) out[c][i] += ch[c][si] * g;
       }
     }
@@ -286,6 +291,68 @@
     return { channels: out, joins, ending: endTx ? endTx.type : null };
   }
 
+  // ---------- blurring out a word ----------
+  /** The ways to cover a word, for the menu. */
+  const BLUR = {
+    voice:   { name: 'Hide the voice', tip: 'Takes out what is in the middle (where the singer is); the music at the sides plays on' },
+    bleep:   { name: 'Bleep', tip: 'The classic TV bleep over the hidden voice' },
+    reverse: { name: 'Reverse', tip: 'Plays the word backwards, like a radio edit' },
+    muffle:  { name: 'Muffle', tip: 'Muffles the sound, so the word can\'t be made out' },
+    patch:   { name: 'Patch it over', tip: 'Puts in the same spot from the eight before, where the word isn\'t sung' },
+    mute:    { name: 'Mute', tip: 'Silence for just that moment' },
+  };
+  /** One blurred word { s0, s1 (song seconds), type, from (song seconds the patch is taken from) } as a block of
+   *  samples: covered audio over [a, a+n) that crosses in and out over R. */
+  function blurBlock(ch, sr, b, beatLen) {
+    if (!BLUR[b.type] || !(b.s1 > b.s0)) return null;
+    const R = Math.round(0.015 * sr), n0 = ch[0].length;
+    const a = Math.max(0, Math.round(b.s0 * sr) - R), e = Math.min(n0, Math.round(b.s1 * sr) + R), n = e - a; if (n <= 0) return null;
+    const nc = ch.length, data = [];
+    const side = i => nc > 1 ? (ch[0][i] - ch[1][i]) / 2 : 0;
+    for (let c = 0; c < nc; c++) data.push(new Float32Array(n));
+    if (b.type === 'voice' || b.type === 'bleep') {
+      // the centre is where the singer is: keep the side (and the bass, which is centred too: a low-pass of the middle)
+      let lp = 0; const k = 1 - Math.exp(-2 * Math.PI * 160 / sr);
+      for (let i = Math.max(0, a - 2048); i < e; i++) { const m = nc > 1 ? (ch[0][i] + ch[1][i]) / 2 : ch[0][i]; lp += k * (m - lp);
+        if (i < a) continue; const sd = side(i);
+        for (let c = 0; c < nc; c++) data[c][i - a] = lp + (nc > 1 ? (c === 0 ? sd : -sd) : 0); }
+      if (b.type === 'bleep') for (let i = 0; i < n; i++) { const tone = 0.22 * Math.sin(2 * Math.PI * 1000 * i / sr); for (let c = 0; c < nc; c++) data[c][i] = data[c][i] * 0.5 + tone; }
+    } else if (b.type === 'reverse') {
+      for (let c = 0; c < nc; c++) for (let i = 0; i < n; i++) data[c][i] = ch[c][e - 1 - i];
+    } else if (b.type === 'muffle') {
+      // four poles at 350 Hz, run forwards and back (no smear in time)
+      const k = 1 - Math.exp(-2 * Math.PI * 350 / sr), P = Math.round(0.05 * sr);
+      for (let c = 0; c < nc; c++) {
+        const lo = Math.max(0, a - P), hi = Math.min(n0, e + P), tmp = new Float32Array(hi - lo);
+        for (let i = lo; i < hi; i++) tmp[i - lo] = ch[c][i];
+        for (let pass = 0; pass < 2; pass++) { let y1 = 0, y2 = 0; for (let i = 0; i < tmp.length; i++) { y1 += k * (tmp[i] - y1); y2 += k * (y1 - y2); tmp[i] = y2; }
+          let z1 = 0, z2 = 0; for (let i = tmp.length - 1; i >= 0; i--) { z1 += k * (tmp[i] - z1); z2 += k * (z1 - z2); tmp[i] = z2; } }
+        for (let i = 0; i < n; i++) data[c][i] = tmp[a - lo + i] * 1.4;
+      }
+    } else if (b.type === 'patch') {
+      const off = Math.round(((b.from != null ? b.from : b.s0 - 8 * beatLen) - b.s0) * sr);
+      for (let c = 0; c < nc; c++) for (let i = 0; i < n; i++) { const j = a + i + off; data[c][i] = j >= 0 && j < n0 ? ch[c][j] : 0; }
+    } // mute: zeros
+    return { a, n, R, data };
+  }
+  /** Song sample si of channel c with any blurred word crossed in. */
+  function blurRead(blurs, ch, c, si) {
+    for (const b of blurs) {
+      const k = si - b.a; if (k < 0 || k >= b.n) continue;
+      const w = Math.min(1, (k + 0.5) / b.R, (b.n - k - 0.5) / b.R), s = Math.sin(Math.PI / 2 * w);
+      return ch[c][si] * Math.cos(Math.PI / 2 * w) + b.data[Math.min(c, b.data.length - 1)][k] * s;
+    }
+    return ch[c][si];
+  }
+  /** Add (or replace, where it overlaps) a blurred word: edited times a..b, kept in song time so it stays with the word. */
+  function setBlur(edit, a, b, type, from) {
+    const e = cloneEdit(edit), s0 = toSource(e, a), s1 = s0 + (b - a);
+    const list = (e.blur || []).filter(x => x.s1 <= s0 || x.s0 >= s1);
+    if (type) list.push({ s0, s1, type, ...(from != null ? { from } : {}) });
+    list.sort((p, q) => p.s0 - q.s0);
+    if (list.length) e.blur = list; else delete e.blur;
+    return e;
+  }
   const tailLen = (fx, beatLen) => fx.type === 'echo' ? 6 * beatLen : Math.min(4, Math.max(2.2, 6 * beatLen));
   const clampAt = (d, i) => d[i < 0 ? 0 : i >= d.length ? d.length - 1 : i];
   /** Linear read of channel d at a fractional sample position. */
@@ -450,5 +517,5 @@
     return 0;
   }
 
-  return { TX, joinKey, txOf, setTx, outFx, sampleRateOf, whole, cloneEdit, length, isWhole, tidy, copyRange, cut, insert, move, repeat, fadeEnding, fadeStart, setVolume, volAt, offsets, toSource, deriveMap, attackNear, render, encodeWav };
+  return { BLUR, setBlur, blurBlock, TX, joinKey, txOf, setTx, outFx, sampleRateOf, whole, cloneEdit, length, isWhole, tidy, copyRange, cut, insert, move, repeat, fadeEnding, fadeStart, setVolume, volAt, offsets, toSource, deriveMap, attackNear, render, encodeWav };
 }));

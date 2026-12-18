@@ -84,6 +84,7 @@
   const now = () => playing ? Math.min(S.song ? S.song.duration : 0, playFrom + (ctx.currentTime - playAt) * (stretchOn ? rate() : 1)) : playFrom;
   let playSeq = 0;
   function play(from = now()) {
+    if (window.SME_PLAYLOG) window.SME_PLAYLOG.push(from.toFixed(2) + (new Error().stack.split("\n")[2] || ""));
     if (!S.song) return;
     audio(); stop(true);
     if (ctx.state === 'suspended') ctx.resume();
@@ -422,7 +423,7 @@
     $('btnUndo').title = S.undo.length ? `Undo ${S.undo[S.undo.length - 1].label} (Ctrl Z)` : 'Undo (Ctrl Z)';
     $('btnRedo').title = S.redo.length ? `Redo ${S.redo[S.redo.length - 1].label} (Ctrl Y)` : 'Redo (Ctrl Y)';
     for (const id of ['edCut', 'edMove', 'edRepeat', 'edFade', 'edFadeIn', 'edLouder', 'edQuieter']) $(id).disabled = !S.sel;
-    $('edMove').classList.toggle('lit', S.mode === 'move'); cv.classList.toggle('moving', S.mode === 'move');
+    $('edMove').classList.toggle('lit', S.mode === 'move'); $('edBlur').classList.toggle('lit', S.mode === 'word'); cv.classList.toggle('wording', S.mode === 'word'); cv.classList.toggle('moving', S.mode === 'move');
     const zw = ZOOMS[S.view.zoom];
     $('zoomLabel').textContent = !isFinite(zw) ? 'Whole song' : `${zw} ${S.lay.P === 6 ? 'six' : 'eight'}${zw > 1 ? 's' : ''}`;
     $('btnZoomAll').classList.toggle('lit', !isFinite(zw));
@@ -430,6 +431,32 @@
     selInfo(); draw();
   }
   /** What music theory says about each join (the chords either side, the phrase, the words) and the ending. */
+  /** The options for the picked word. */
+  function showWordBox() {
+    const box = $('wordBox'); box.hidden = !(S.mode === 'word' && S.word);
+    if (box.hidden) { box.dataset.key = ''; return; }
+    // the same word: only light the picked option (rebuilding the buttons under the pointer restarts their animation)
+    const key = S.word.a.toFixed(3) + '-' + S.word.b.toFixed(3), on = isBlurred();
+    if (box.dataset.key === key) {
+      box.querySelectorAll('[data-b]').forEach(b => b.classList.toggle('lit', on && S.wordType === b.dataset.b));
+      $('wordUndo').hidden = !on; return;
+    }
+    box.dataset.key = key;
+    box.innerHTML = `<div class="word-head"><b>Cover the word at ${fmt(S.word.a, 2)}</b><span class="muted">${(S.word.b - S.word.a).toFixed(2)} s. Try each one: it plays as you pick it.</span></div>`
+      + `<div class="word-opts">${Object.entries(Edit.BLUR).map(([k, v]) => `<button class="btn word-opt${S.wordType === k && on ? ' lit' : ''}" data-b="${k}" title="${esc(v.tip)}"><span class="wo-ico wo-${k}"></span>${esc(v.name)}</button>`).join('')}</div>`
+      + `<div class="word-foot"><button class="btn small" id="wordHear"><svg><use href="#i-headphones"/></svg>Hear it again</button><button class="btn small" id="wordUndo"${on ? '' : ' hidden'}>Uncover it</button><div class="spacer"></div><button class="btn small primary" id="wordDone">Done</button></div>`;
+    box.querySelectorAll('[data-b]').forEach(b => b.onclick = () => edits.blur(b.dataset.b));
+    $('wordHear').onclick = () => play(Math.max(0, S.word.a - 1.5));
+    $('wordDone').onclick = () => { S.mode = null; S.word = null; showWordBox(); refresh(); };
+    $('wordUndo').onclick = edits.unblur;
+  }
+  const isBlurred = () => { if (!S.word || !S.edit.blur) return false; const s0 = Edit.toSource(S.edit, S.word.a); return S.edit.blur.some(x => Math.abs(x.s0 - s0) < 0.01); };
+  /** Where each covered word is in the edited song: [{ a, b, type, s0 }]. */
+  function blurSpans() {
+    const out = []; if (!S.edit.blur) return out; const o = Edit.offsets(S.edit);
+    S.edit.blur.forEach(w => S.edit.segs.forEach((sg, k) => { const ca = Math.max(w.s0, sg.t0), cb = Math.min(w.s1, sg.t1); if (cb - ca > 0.01) out.push({ a: o[k] + ca - sg.t0, b: o[k] + cb - sg.t0, type: w.type, s0: w.s0 }); }));
+    return out;
+  }
   /** One row per join (and the ending): how it changes over, with a button to hear it. */
   function showTransitions(edited) {
     const box = $('txList'), n = S.edit.segs.length, rows = [];
@@ -447,16 +474,20 @@
         + `<span class="muted">${cur === 'cut' ? (S.edit.fadeOut ? 'Fades out over the last counts.' : 'The music stops on the last count.') : esc(Edit.TX[cur].tip) + '.'}</span>`
         + `<button class="btn small icon" data-hear="${S.song.duration - 0.01}" title="Hear the ending"><svg><use href="#i-headphones"/></svg></button></div>`);
     }
+    for (const w of blurSpans()) rows.push(`<div class="tx-row"><b class="mono">${fmt(w.a, 1)}</b><select data-blur="${w.a}|${w.b}" title="How this word is covered">${Object.entries(Edit.BLUR).map(([k, v]) => `<option value="${k}"${k === w.type ? ' selected' : ''}>${v.name}</option>`).join('')}</select>`
+      + `<span class="muted">A word covered (${(w.b - w.a).toFixed(2)} s).</span><span class="tx-btns"><button class="btn small icon" data-hear="${w.a + 0.01}" title="Hear it"><svg><use href="#i-headphones"/></svg></button><button class="btn small icon" data-unblur="${w.a}|${w.b}" title="Uncover the word"><svg><use href="#i-x"/></svg></button></span></div>`);
     if (S.edit.vol && S.edit.vol.length) rows.push(`<div class="tx-row"><b>Volume</b><span class="muted tx-wide">${S.edit.vol.length} part${S.edit.vol.length > 1 ? 's' : ''} made ${S.edit.vol.every(v => v.db > 0) ? 'louder' : S.edit.vol.every(v => v.db < 0) ? 'quieter' : 'louder or quieter'}.</span><button class="btn small" id="txVolReset">Even them out</button></div>`);
     box.hidden = !rows.length;
     box.innerHTML = rows.length ? `<h4>Transitions</h4>${rows.join('')}` : '';
-    box.querySelectorAll('select').forEach(el => el.onchange = () => {
+    box.querySelectorAll('select[data-k]').forEach(el => el.onchange = () => {
       const k = +el.dataset.k, type = el.value, end = k >= S.edit.segs.length;
       applyEdit(e => Edit.setTx(e, k, type), `${Edit.TX[type].name.toLowerCase()} ${end ? 'ending' : 'at the join'}`);
       const t = end ? S.song.duration : (S.joins[k - 1] || {}).t;
       if (t != null) play(Math.max(0, t - (end ? 6 : 3)));
     });
     box.querySelectorAll('[data-hear]').forEach(el => el.onclick = () => { const t = +el.dataset.hear, end = t >= S.song.duration - 0.05; S.view.start = t - span() / 2; viewClamp(); play(Math.max(0, t - (end ? 6 : 3))); });
+    box.querySelectorAll('select[data-blur]').forEach(el => el.onchange = () => { const [a, b] = el.dataset.blur.split('|').map(Number); S.word = { a, b }; S.mode = 'word'; edits.blur(el.value); });
+    box.querySelectorAll('[data-unblur]').forEach(el => el.onclick = () => { const [a, b] = el.dataset.unblur.split('|').map(Number); applyEdit(e => Edit.setBlur(e, a, b, null), 'uncover the word'); });
     const vr = $('txVolReset'); if (vr) vr.onclick = () => applyEdit(e => { const c = Edit.cloneEdit(e); delete c.vol; return c; }, 'even out the volume');
   }
   function theoryHtml() {
@@ -491,6 +522,7 @@
   function selInfo() {
     const el = $('selInfo');
     const P = S.lay ? S.lay.P : 8, word = P === 6 ? 'six' : 'eight';
+    if (S.mode === 'word') { el.innerHTML = S.word ? `<b>The word is picked</b> (${(S.word.b - S.word.a).toFixed(2)} s at ${fmt(S.word.a, 2)}). Pick a way to cover it below, or drag again.` : `<b>Drag across the word on the waveform.</b> Zoom in to get it exact: the loupe on the playhead shows it close up. <kbd>Esc</kbd> stops.`; return; }
     if (S.mode === 'move') { el.innerHTML = `<b>Click where it goes.</b> It goes in before the ${$('chkSnap').checked ? `1 you click` : 'beat you click'}. <kbd>Esc</kbd> cancels.`; return; }
     if (!S.sel) { el.innerHTML = `Drag across the counts to select them${$('chkSnap').checked ? `: whole ${word}-counts are picked for you` : ''}. Then cut, move or repeat them.`; return; }
     const { a, b } = S.sel, n = b - a + 1;
@@ -1095,6 +1127,18 @@
     volume: db => { if (!S.sel) return; const [a, b] = selRange(), cur = Edit.volAt(S.edit.vol, Edit.toSource(S.edit, (a + b) / 2));
       const next = Math.max(-12, Math.min(9, Math.round(cur + db))), keep = { ...S.sel }; applyEdit(e => Edit.setVolume(e, a, b, next), `${db > 0 ? 'louder' : 'quieter'} (${next > 0 ? '+' : ''}${next} dB)`); S.sel = keep; refresh(); flash(`That part is now ${next === 0 ? 'back to its own level' : `${Math.abs(next)} dB ${next > 0 ? 'louder' : 'quieter'}`}.`); },
     move: () => { if (!S.sel) return; S.mode = S.mode === 'move' ? null : 'move'; refresh(); },
+    word: () => { S.mode = S.mode === 'word' ? null : 'word'; S.word = null; S.sel = null; if (S.mode === 'word' && S.view.zoom > 2) { S.view.zoom = 1; S.view.start = now() - span() / 2; viewClamp(); } refresh(); },
+    blur: type => {
+      if (!S.word) return; const { a, b } = S.word;
+      // the patch comes from the same spot one eight (or six) before, or after when there's none before
+      let from = null;
+      if (type === 'patch') { const s0 = Edit.toSource(S.edit, a), B = S.srcMap.beats, P = S.lay.P, i = Counts.nearestBeat(S.srcMap, s0);
+        from = i - P >= 0 ? s0 + B[i - P] - B[i] : i + P < B.length ? s0 + B[i + P] - B[i] : null; }
+      const keep = { ...S.word };
+      applyEdit(e => Edit.setBlur(e, a, b, type, from), `${Edit.BLUR[type].name.toLowerCase()} on a word`);
+      S.mode = 'word'; S.word = keep; S.wordType = type; showWordBox(); refresh(); play(Math.max(0, a - 1.5));
+    },
+    unblur: () => { if (!S.word) return; const { a, b } = S.word; applyEdit(e => Edit.setBlur(e, a, b, null), 'uncover the word'); S.word = null; S.mode = null; showWordBox(); refresh(); },
     moveTo: i => {   // put the selection before beat i (i = beats.length: at the very end)
       const [a, b] = selRange(), B = S.map.beats, t = i >= B.length ? S.song.duration : i === 0 ? 0 : B[i];
       if (t > a + 1e-6 && t < b - 1e-6) { S.mode = null; refresh(); return; }
@@ -1495,6 +1539,15 @@
       g.beginPath(); g.moveTo(xm - 8 * d, band); g.lineTo(xm + 8 * d, band); g.lineTo(xm, band + 10 * d); g.fill();
     }
     if (hover >= first && hover <= last && hover !== S.pick) { const xi = x(B[hover]); g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1.5 * d; g.beginPath(); g.arc(xi, numY - 6 * d, 14 * d, 0, Math.PI * 2); g.stroke(); }
+    // covered words (hatched pink), and the word being picked
+    for (const w of blurSpans()) { const xa = x(w.a), xb = x(w.b); if (xb < 0 || xa > W) continue;
+      g.fillStyle = 'rgba(232,80,138,.22)'; g.fillRect(xa, waveTop, xb - xa, waveH);
+      g.save(); g.beginPath(); g.rect(xa, waveTop, xb - xa, waveH); g.clip(); g.strokeStyle = 'rgba(232,80,138,.55)'; g.lineWidth = d;
+      for (let hx = xa - waveH; hx < xb; hx += 7 * d) { g.beginPath(); g.moveTo(hx, waveTop + waveH); g.lineTo(hx + waveH, waveTop); g.stroke(); } g.restore();
+      g.fillStyle = '#E8508A'; g.font = `700 ${10 * d}px Inter, sans-serif`; g.textAlign = 'left'; if (xb - xa > 30 * d) g.fillText(Edit.BLUR[w.type].name.split(' ')[0], xa + 3 * d, waveTop + 12 * d); }
+    if (S.word && S.mode === 'word') { const xa = x(S.word.a), xb = x(S.word.b);
+      g.fillStyle = 'rgba(245,215,110,.25)'; g.fillRect(xa, waveTop, Math.max(2 * d, xb - xa), waveH);
+      g.strokeStyle = '#F5D76E'; g.lineWidth = 1.5 * d; g.setLineDash([5 * d, 3 * d]); g.strokeRect(xa, waveTop, Math.max(2 * d, xb - xa), waveH); g.setLineDash([]); }
     // playhead, with a handle on top to drag it
     const tp = now(), xp = x(tp);
     if (xp >= 0 && xp <= W) {
@@ -1594,7 +1647,7 @@
   }
 
   // ---------- mouse ----------
-  let hover = -1, drag = null, moveHover = -1, secDrag = null, scrub = false;
+  let hover = -1, drag = null, moveHover = -1, secDrag = null, scrub = false, wordDrag = null;
   /** Is the pointer on the playhead (the line or its handle)? Then it can be dragged. */
   const onPlayhead = e => { if (!S.song) return false; const r = cv.getBoundingClientRect(), y = e.clientY - r.top; if (y < 24) return false;
     return Math.abs(e.clientX - r.left - (now() - S.view.start) / span() * r.width) < 7; };
@@ -1631,6 +1684,8 @@
       return;
     }
     if (scrub) { seek(Math.max(0, Math.min(S.song.duration, timeAt(e)))); draw(); return; }
+    if (wordDrag) { const t = Math.max(0, Math.min(S.song.duration, timeAt(e))); S.word = { a: Math.min(t, wordDrag.t), b: Math.max(t, wordDrag.t) }; draw(); return; }
+    if (S.mode === 'word') { cv.style.cursor = 'text'; return; }
     const top = e.clientY - cv.getBoundingClientRect().top < 24;
     if (!top && !drag && onPlayhead(e)) { cv.style.cursor = 'ew-resize'; }
     else if (top) { const t = timeAt(e), run = secRuns().find(r => runT0(r) <= t && runT1(r) > t); const edge = run && run.a > 0 && Math.abs((t - runT0(run)) * cv.getBoundingClientRect().width / span()) < 8; cv.style.cursor = edge ? 'ew-resize' : 'grab'; }
@@ -1647,6 +1702,7 @@
   cv.addEventListener('mousedown', e => {
     if (!S.map || e.button !== 0) return;
     if (S.mode === 'move') { const i = dropAt(timeAt(e)); moveHover = -1; edits.moveTo(i); return; }
+    if (S.mode === 'word' && e.clientY - cv.getBoundingClientRect().top >= 24) { const t = timeAt(e); wordDrag = { t }; S.word = { a: t, b: t }; draw(); return; }
     if (onPlayhead(e)) { scrub = true; draw(); return; }
     if (e.clientY - cv.getBoundingClientRect().top < 24) {
       const t = timeAt(e), runs = secRuns(), run = runs.find(r => runT0(r) <= t && runT1(r) > t);
@@ -1660,6 +1716,7 @@
   });
   window.addEventListener('mouseup', e => {
     if (scrub) { scrub = false; draw(); return; }
+    if (wordDrag) { wordDrag = null; if (!S.word || S.word.b - S.word.a < 0.05) S.word = null; S.wordType = null; showWordBox(); refresh(); if (S.word) play(Math.max(0, S.word.a - 1)); return; }
     if (secDrag) {
       const d = secDrag; secDrag = null; draw();
       if (!d.moved) { secMenu(d.run, d.x, d.y + 8); return; }
@@ -1705,7 +1762,7 @@
   $('clickVol').oninput = e => { audio(); clickGain.gain.value = +e.target.value; };
   $('btnExport').onclick = exportCounts;
   $('edCut').onclick = edits.cut; $('edMove').onclick = edits.move; $('edRepeat').onclick = edits.repeat; $('edFade').onclick = edits.fade;
-  $('edFadeIn').onclick = edits.fadeIn; $('edLouder').onclick = () => edits.volume(3); $('edQuieter').onclick = () => edits.volume(-3);
+  $('edFadeIn').onclick = edits.fadeIn; $('edBlur').onclick = edits.word; $('edLouder').onclick = () => edits.volume(3); $('edQuieter').onclick = () => edits.volume(-3);
   $('edOriginal').onclick = edits.original;
   $('findId').onclick = () => findSong(false); $('findGo').onclick = findTyped; $('findQ').onkeydown = e => { if (e.key === 'Enter') findTyped(); };
   $('fitGo').onclick = makeFit; $('fitTime').onkeydown = e => { if (e.key === 'Enter') makeFit(); }; $('edTry').onclick = edits.another; $('edHear').onclick = hearJoin; $('btnSave').onclick = saveSong; $('saveMp3').onclick = saveMp3; $('saveDance').onclick = saveDance; $('saveProject').onclick = saveProject; $('sendWorkbook').onclick = sendWorkbook; $('sendGo').onclick = sendMail;
@@ -1725,10 +1782,11 @@
     if (e.code === 'Space') { e.preventDefault(); $('btnPlay').click(); }
     else if (e.key === 'Home') { $('btnHome').click(); }
     else if (e.key === '1' && !e.ctrlKey && !e.metaKey) fixes.one();
-    else if (e.key === 'Escape') { if (S.mode) S.mode = null; else S.sel = null; refresh(); }
+    else if (e.key === 'Escape') { if (S.mode) { S.mode = null; S.word = null; showWordBox(); } else S.sel = null; refresh(); }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel) { e.preventDefault(); edits.cut(); }
     else if ((e.key === 'd' || e.key === 'D') && (e.ctrlKey || e.metaKey) && S.sel) { e.preventDefault(); edits.repeat(); }
     else if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey && S.sel) edits.move();
+    else if ((e.key === 'b' || e.key === 'B') && !e.ctrlKey && !e.metaKey && S.map) edits.word();
     else if ((e.key === 'j' || e.key === 'J') && !e.ctrlKey && !e.metaKey) hearJoin();
     else if ((e.key === 't' || e.key === 'T') && !e.ctrlKey && !e.metaKey) edits.another();
     else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && S.map) {
@@ -1807,5 +1865,5 @@
   window.addEventListener('resize', draw);
   S.findSong = findSong; S.findLinks = findLinks; S.showFound = showFound;
   S.sec = sec; S.makeFit = makeFit; S.useFit = useFit; S.secRuns = secRuns; S.fitOptions = () => fitOptions;
-  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.saveMp3 = saveMp3; S.saveDance = saveDance; S.saveProject = saveProject; S.showTab = showTab; S.findLyrics = findLyrics; S.transcribe = transcribe; S.txOffer = txOffer; S.getModel = getModel; S.learnSong = learnSong; S.fxReady = () => fxReady; S.fxApply = fxApply; S.stretchRender = async () => Effects.stretchOffline(S.song.rendered, S.song.src.sampleRate, rate(), STRETCH); S.setSpeed = setSpeed; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.spanSec = () => span(); S.busyWords = busyWords; S.sendWorkbook = sendWorkbook; S.sendMail = sendMail; S.busyFact = busyFact; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
+  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.saveMp3 = saveMp3; S.saveDance = saveDance; S.saveProject = saveProject; S.showTab = showTab; S.findLyrics = findLyrics; S.transcribe = transcribe; S.txOffer = txOffer; S.getModel = getModel; S.learnSong = learnSong; S.fxReady = () => fxReady; S.fxApply = fxApply; S.stretchRender = async () => Effects.stretchOffline(S.song.rendered, S.song.src.sampleRate, rate(), STRETCH); S.setSpeed = setSpeed; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.spanSec = () => span(); S.busyWords = busyWords; S.sendWorkbook = sendWorkbook; S.sendMail = sendMail; S.busyFact = busyFact; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now; S.isPlaying = () => playing; S.audioState = () => ctx ? ctx.state + ' ' + ctx.currentTime.toFixed(2) : 'none';
 })();

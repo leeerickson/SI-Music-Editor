@@ -374,6 +374,9 @@ function serveModelFiles() {
 }
 ipcMain.handle('app:info', () => ({ version: pkg.version, build: buildInfo(), platform: process.platform }));
 
+// Windows: the taskbar takes its icon from the program file and groups by this id, which matches the installer's
+// shortcut (build.appId), so the studio icon shows rather than Electron's own
+if (process.platform === 'win32') app.setAppUserModelId(pkg.build.appId);
 app.whenReady().then(() => {
   serveModelFiles();
   buildMenu(); createWindow();

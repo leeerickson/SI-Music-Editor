@@ -43,6 +43,7 @@
 <symbol id="i-volume-down" viewBox="0 0 24 24"><path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6A1.4 1.4 0 0 1 5.4 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z"/><path d="M16 9a5 5 0 0 1 0 6"/></symbol>
 <symbol id="i-send" viewBox="0 0 24 24"><path d="M14.5 21.7a.5.5 0 0 0 .9 0L22 2.6a.5.5 0 0 0-.6-.6L2.3 8.6a.5.5 0 0 0 0 .9l8 3.2a2 2 0 0 1 1.1 1.1z"/><path d="m21.9 2.1-10.9 10.9"/></symbol>
 <symbol id="i-mail" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></symbol>
+<symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.7 5.1A10.7 10.7 0 0 1 22 12a10.8 10.8 0 0 1-1.4 2.2"/><path d="M14.1 14.2a3 3 0 0 1-4.2-4.2"/><path d="M17.5 17.5A10.8 10.8 0 0 1 2 12a10.7 10.7 0 0 1 4.4-5.1"/><path d="m2 2 20 20"/></symbol>
 <symbol id="i-save" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></symbol>
 <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></symbol>
 </svg>
@@ -198,7 +199,9 @@
         <button class="btn" id="edFadeIn" disabled title="Start the song here: fade in over the selection, drop everything before it"><svg><use href="#i-trending-up"/></svg>Fade in</button>
         <button class="btn" id="edLouder" disabled title="Make the selection 3 dB louder (it stays with this music through other edits)"><svg><use href="#i-volume-up"/></svg>Louder</button>
         <button class="btn" id="edQuieter" disabled title="Make the selection 3 dB quieter"><svg><use href="#i-volume-down"/></svg>Quieter</button>
+        <button class="btn blur-btn" id="edBlur" title="Cover a word you don't want heard: drag across it on the waveform, then pick how to cover it (B)"><svg><use href="#i-eye-off"/></svg>Blur out a word</button>
       </div>
+      <div class="word-box" id="wordBox" hidden></div>
       <div class="joins" id="joinBox">
         <span id="joinInfo" class="muted">No edits yet. The original song is never changed.</span>
         <div class="spacer"></div>

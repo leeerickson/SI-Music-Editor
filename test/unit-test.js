@@ -510,6 +510,22 @@ const refDir = path.join(R, 'test', 'ref');
     assert(20 * Math.log10(peak(r.channels)) <= -0.98, 'held at -1 dBTP: ' + 20 * Math.log10(peak(r.channels)));
     assert(Math.abs(r.channels[0][1000] - a[1000]) < 1e-7, 'the quiet part is untouched');
   });
+  await t('blur out a word: each way covers just that spot, crossing in and out; patch takes the eight before', () => {
+    const sr = 22050, n = sr * 10, L = new Float32Array(n), Rr = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const side = 0.3 * Math.sin(2 * Math.PI * 440 * i / sr), mid = 0.2 * Math.sin(2 * Math.PI * 900 * i / sr); L[i] = side + mid; Rr[i] = -side + mid; }
+    const rms = (o, a, b, f) => { let q = 0; for (let i = a * sr; i < b * sr; i++) q += f(i) ** 2; return Math.sqrt(q / ((b - a) * sr)); };
+    for (const type of Object.keys(Edit.BLUR)) {
+      const e = Edit.setBlur(Edit.whole(10), 4, 5, type), o = Edit.render([L, Rr], sr, e, 0.5).channels;
+      assert(o[0].every(Number.isFinite) && o[0].length === n, type);
+      let d = 0; for (let i = 0; i < 3.9 * sr; i++) d = Math.max(d, Math.abs(o[0][i] - L[i])); assert(d < 1e-6, type + ' leaves the rest alone');
+      const mid = rms(o, 4.2, 4.8, i => (o[0][i] + o[1][i]) / 2);
+      if (type === 'voice' || type === 'mute' || type === 'muffle') assert(mid < 0.05, type + ' takes the middle (the voice) out: ' + mid);
+      if (type === 'voice') assert(rms(o, 4.2, 4.8, i => (o[0][i] - o[1][i]) / 2) > 0.2, 'the music at the sides plays on');
+    }
+    const p = Edit.setBlur(Edit.whole(10), 4, 5, 'patch', 2); assert.strictEqual(p.blur[0].from, 2);
+    assert.strictEqual(Edit.setBlur(p, 4, 5, null).blur, undefined, 'uncovered');
+    assert(!Edit.isWhole(p, 10));
+  });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

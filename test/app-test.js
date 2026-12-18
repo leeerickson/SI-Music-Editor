@@ -35,7 +35,9 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   let t0 = Date.now();
   await t('opens and maps a song', async () => {
     // the loading notes change colour step by step
-    await w.evaluate(() => { window.steps = []; new MutationObserver(() => { const s = document.getElementById('busy').dataset.step; if (s && window.steps[window.steps.length - 1] !== s) window.steps.push(s); }).observe(document.getElementById('busy'), { attributes: true }); });
+    await w.evaluate(() => { window.steps = []; const busy = document.getElementById('busy'), add = s => { if (s && window.steps[window.steps.length - 1] !== s) window.steps.push(s); };
+      // steps can change twice before the observer runs: each record's old value is the step before the next one
+      new MutationObserver(recs => { for (const r of recs) if (r.attributeName === 'data-step') add(r.oldValue); add(busy.dataset.step); }).observe(busy, { attributeFilter: ['data-step'], attributeOldValue: true }); });
     await w.evaluate(f => window.SME.open(f), song);
     await w.waitForFunction(() => window.steps.includes('5'), null, { timeout: 120000 }); await shot(w, '01b-loading');
     await w.waitForFunction(() => window.SME.map && !document.getElementById('editor').hidden, null, { timeout: 180000 });
@@ -216,6 +218,31 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert.strictEqual(await w.evaluate(() => window.SME.edit.tx), undefined);
     await w.click('#edOriginal');
   });
+  await t('blur out a word: drag across it, try the ways to cover it, uncover it', async () => {
+    await tab(w, 'edit');
+    await w.evaluate(() => { const S = window.SME; S.stop(); S.edits.original(); S.view.zoom = 1; S.view.start = 4; S.refresh(); document.querySelector('main').scrollTo(0, 0); });
+    await w.click('#edBlur');
+    assert(/Drag across the word/.test(await w.locator('#selInfo').innerText()));
+    const r = await w.locator('#cv').boundingBox(), sp = await w.evaluate(() => window.SME.spanSec()), st = await w.evaluate(() => window.SME.view.start);
+    const xAt = t => r.x + (t - st) / sp * r.width;
+    await w.mouse.move(xAt(5.0), r.y + r.height * 0.6); await w.mouse.down(); await w.mouse.move(xAt(5.5), r.y + r.height * 0.6, { steps: 4 }); await w.mouse.up();
+    const word = await w.evaluate(() => window.SME.word);
+    assert(Math.abs(word.a - 5) < 0.05 && Math.abs(word.b - 5.5) < 0.05, JSON.stringify(word));
+    assert.strictEqual(await w.locator('#wordBox .word-opt').count(), 6);
+    const before = await w.evaluate(() => window.SME.song.duration);
+    for (const k of ['bleep', 'patch', 'voice']) {
+      await w.click(`#wordBox [data-b="${k}"]`);
+      const b = await w.evaluate(() => window.SME.edit.blur);
+      assert.strictEqual(b.length, 1, 'one word, its cover replaced'); assert.strictEqual(b[0].type, k);
+    }
+    assert.strictEqual(await w.evaluate(() => window.SME.song.duration), before, 'the length and counts stay');
+    await shot(w, '10c-blur-word');
+    await w.click('#wordDone');
+    assert(/Hide the voice/.test(await w.locator('#txList').innerText()));
+    await w.click('#txList [data-unblur]');
+    assert.strictEqual(await w.evaluate(() => window.SME.edit.blur), undefined);
+    await w.evaluate(() => window.SME.stop());
+  });
   await t('sections are found and can be renamed from the strip above the counts', async () => {
     const n = await w.evaluate(() => window.SME.secList.length); assert(n >= 1);
     await w.evaluate(() => document.querySelector('main').scrollTo(0, 0));
@@ -278,7 +305,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert.strictEqual(await w.evaluate(() => window.SME.found.title), 'Rodeo In Space');
   });
   await t('lyrics: found song brings its timed lyrics from LRCLIB, shown on the counts; Later moves them', async () => {
-    await tab(w, 'song');
+    await tab(w, 'song'); await w.evaluate(() => { window.SME_PLAYLOG = []; });
     await w.waitForFunction(() => document.querySelectorAll('.lyr-line').length > 0, null, { timeout: 10000 });
     const n = await w.locator('.lyr-line').count(); assert.strictEqual(n, 5, 'five sung lines, minus any cut ones? ' + n);
     const first = await w.evaluate(() => window.SME.lyrPlaced.filter(p => p.text).map(p => [p.text, p.eight, p.count]));
@@ -292,7 +319,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.waitForFunction(() => document.querySelectorAll('.lyr-line.now').length === 1, null, { timeout: 5000 }).catch(() => {});
     // a busy test machine can leave the audio clock stalled at the first play: click once more
     if (await w.locator('.lyr-line.now').count() !== 1) { await w.locator('.lyr-line').first().click(); await w.waitForFunction(() => document.querySelectorAll('.lyr-line.now').length === 1, null, { timeout: 8000 }).catch(() => {}); }
-    assert(await w.locator('.lyr-line.now').count() === 1, 'the playing line is lit: ' + JSON.stringify(await w.evaluate(() => ({ now: window.SME.now(), lines: window.SME.lyrPlaced.slice(0, 3).map(p => p.t), playing: !!window.SME.playing, busy: document.getElementById('busy').hidden })))); await w.evaluate(() => window.SME.stop());
+    assert(await w.locator('.lyr-line.now').count() === 1, 'the playing line is lit: ' + JSON.stringify(await w.evaluate(() => ({ now: window.SME.now(), lines: window.SME.lyrPlaced.slice(0, 3).map(p => p.t), playing: window.SME.isPlaying(), audio: window.SME.audioState(), undo: window.SME.undo.map(u => u.label).slice(-4), mode: window.SME.mode, word: window.SME.word, log: (window.SME_PLAYLOG || []).slice(-6) })))); await w.evaluate(() => window.SME.stop());
     await w.evaluate(() => { const S = window.SME; S.view.zoom = 3; S.view.start = 0; S.refresh(); document.querySelector('main').scrollTo(0, 0); });
     // the lyrics lane: every line as a bar along the bottom of the counts, in the edited song's time
     const sp = await w.evaluate(() => window.SME.lyrSpans.map(p => [p.t, p.end, p.text]));
@@ -310,7 +337,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await tab(w, 'sound');
     await w.evaluate(() => document.querySelector('.fxp').scrollIntoView());
     assert.strictEqual(await w.locator('#fxFixerOn').isChecked(), true, 'on from the start');
-    assert.strictEqual(await w.locator('#fxPreset').inputValue(), 'gentle', 'Gentle Music Master to start');
+    assert.strictEqual(await w.locator('#fxPreset').inputValue(), 'orbital', 'OrbitalDebris Default to start');
     assert.strictEqual(await w.locator('#fxVerbPreset').inputValue(), 'booth', 'Studio Booth to start');
     assert.strictEqual(await w.evaluate(() => window.SME.fx.verb.on), true, 'Mid Verb on from the start');
     assert.strictEqual(await w.locator('#fxFixerSimple .fx-sl').count(), 10);
@@ -318,7 +345,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert.strictEqual(await w.locator('#fxFixerDetail .fx-sl').count(), 9 + 24 + 6, 'every setting of the plugin');
     assert.strictEqual(await w.locator('#fxVerbCtl .fx-sl').count(), 6);
     assert.strictEqual(await w.locator('#fxFixerDetail [data-sym=b1_thr] output').innerText(), '-20.0 dB');
-    assert.strictEqual(await w.locator('#fxFixerDetail [data-sym=ceiling] output').innerText(), '-1.0 dB', 'Gentle Music Master sets the ceiling');
+    assert.strictEqual(await w.locator('#fxFixerDetail [data-sym=ceiling] output').innerText(), '-1.0 dB', 'OrbitalDebris Default sets the ceiling');
     await w.selectOption('#fxPreset', 'youtube');
     assert.strictEqual(await w.locator('#fxFixerOn').isChecked(), true);
     assert.strictEqual(await w.locator('#fxFixerSimple [data-sym=glue] output').innerText(), '75%');

@@ -20,6 +20,8 @@
   // The plugins' own presets (SI-VST-Plugins UIAudioFixer.cpp / UIMidVerb.cpp), by parameter symbol. As in the
   // plugin, anything a preset doesn't list goes back to its default, and Input and Volume (output) are left alone.
   const FIXER_PRESETS = [
+    // Lee's own settings (2026-12-18): what every new song starts with
+    { id: 'orbital', name: 'OrbitalDebris Default', desc: 'the studio start sound', v: { sub_amt: 7, air_amt: 16, glue: 45, tone: 0, width: 127, clean: 3, smooth: 5, level: 0, lvl_tgt: 1, ceiling: -1 } },
     { id: 'podcast', name: 'Podcast Master', desc: 'clear voices, -16 LUFS', v: { glue: 60, tone: 5, width: 90, clean: 30, smooth: 40, level: 60, lvl_tgt: 1 } },
     { id: 'livestream', name: 'Livestream Mix', desc: 'music + talk, -14 LUFS', v: { glue: 55, width: 125, sub_amt: 20, air_amt: 15, level: 50, lvl_tgt: 0 } },
     { id: 'youtube', name: 'YouTube Loud', desc: 'punchy and bright', v: { glue: 75, sub_amt: 25, air_amt: 25, tone: 10, width: 115, level: 70, lvl_tgt: 0, ceiling: -1 } },
@@ -48,8 +50,8 @@
 
   // Settings per song: { fixer: { on, v }, verb: { on, v } }, v = the values the teacher changed from the
   // plugin's defaults (by parameter symbol); everything else is the plugin's own default.
-  // a new song starts with both on: Audio Fixer's Gentle Music Master and Mid Verb's Studio Booth (Lee's choice)
-  const START = { fixer: 'gentle', verb: 'booth' };
+  // a new song starts with both on: Lee's OrbitalDebris Default on the Audio Fixer and Studio Booth on the Mid Verb
+  const START = { fixer: 'orbital', verb: 'booth' };
   const DEFAULTS = () => ({ fixer: { on: true, v: { ...FIXER_PRESETS.find(p => p.id === START.fixer).v } }, verb: { on: true, v: { ...VERB_PRESETS.find(p => p.id === START.verb).v } } });
   function tidy(fx) {
     const d = DEFAULTS(); fx = fx || {};

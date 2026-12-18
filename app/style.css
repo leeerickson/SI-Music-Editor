@@ -466,3 +466,18 @@ main:has(#busy:not([hidden])) #empty{visibility:hidden}
 @keyframes chipin{from{opacity:0; transform:translateY(-6px) scale(.9)}}
 .tx-row, .theory li{animation:pagein .3s ease backwards}
 @media (prefers-reduced-motion: reduce){ .now-count.pop, .now-count.pop-one, .lane.edited, .tab-page:not([hidden]), #btnPlay.playing, .chip, .tx-row, .theory li{animation:none} }
+
+/* blur out a word (0.25) */
+.blur-btn.lit, .blur-btn:not(:disabled):hover{border-color:#E8508A}
+.blur-btn.lit{background:rgba(232,80,138,.16); color:#fff; box-shadow:0 0 14px rgba(232,80,138,.3)}
+.word-box{margin-top:10px; border:1px solid rgba(232,80,138,.5); border-radius:12px; padding:12px 14px; display:grid; gap:10px;
+  background:linear-gradient(180deg, rgba(232,80,138,.10), rgba(22,26,37,.6)); animation:pagein .3s cubic-bezier(.2,.8,.2,1)}
+.word-head{display:flex; gap:10px; align-items:baseline; flex-wrap:wrap}
+.word-opts{display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:8px}
+.word-opt{justify-content:flex-start; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.word-opt.lit{border-color:#E8508A; background:rgba(232,80,138,.18); color:#fff; box-shadow:0 0 12px rgba(232,80,138,.3)}
+.wo-ico{width:10px; height:10px; border-radius:50%; background:#E8508A; flex:none}
+.wo-bleep{border-radius:2px} .wo-reverse{border-radius:0; clip-path:polygon(100% 0,0 50%,100% 100%)} .wo-muffle{opacity:.5} .wo-mute{background:transparent; border:2px solid #E8508A} .wo-patch{border-radius:3px; background:repeating-linear-gradient(45deg,#E8508A 0 2px,transparent 2px 4px)}
+.word-foot{display:flex; gap:8px; align-items:center}
+.tx-btns{display:inline-flex; gap:4px}
+canvas.wording{cursor:text}
