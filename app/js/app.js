@@ -531,7 +531,7 @@
     if (was) play(Math.min(at, S.song.duration - 0.1)); else { playFrom = Math.min(playFrom, S.song.duration); draw(); }
   }
   const apply = (fn, label) => change(fn(S.srcMap), S.edit, label);
-  const applyEdit = (fn, label) => change(S.srcMap, fn(S.edit), label);
+  const applyEdit = (fn, label) => { const r = change(S.srcMap, fn(S.edit), label); const ln = document.querySelector('.lane'); if (ln) { ln.classList.remove('edited'); void ln.offsetWidth; ln.classList.add('edited'); } return r; };
   const applySections = (fn, label) => change(S.srcMap, S.edit, label, true, fn(S.sections.map(x => ({ ...x }))));
 
   // ---------- sections ----------
@@ -1355,7 +1355,8 @@
     const i = Math.max(0, Counts.nearestBeat(S.map, t + 0.0001) - (S.map.beats[Counts.nearestBeat(S.map, t + 0.0001)] > t + 0.02 ? 1 : 0));
     const before = t < S.map.beats[0] - 0.1;
     $('nowEight').textContent = before ? `The counting starts at ${fmt(S.map.beats[S.map.anchors[0]] ?? S.map.beats[0])}` : phraseName(i);
-    $('nowCount').textContent = before ? '' : S.lay.count[i];
+    const cnt = before ? '' : String(S.lay.count[i]);
+    if ($('nowCount').textContent !== cnt) { $('nowCount').textContent = cnt; if (playing && cnt) { const el = $('nowCount'); el.classList.remove('pop', 'pop-one'); void el.offsetWidth; el.classList.add(cnt === '1' ? 'pop-one' : 'pop'); } }
     $('nowCount').style.color = !before && S.lay.count[i] === 1 ? TAPES[(((S.lay.phrase[i] % 6) + 6) % 6)] : '';
   }
 
@@ -1494,9 +1495,78 @@
       g.beginPath(); g.moveTo(xm - 8 * d, band); g.lineTo(xm + 8 * d, band); g.lineTo(xm, band + 10 * d); g.fill();
     }
     if (hover >= first && hover <= last && hover !== S.pick) { const xi = x(B[hover]); g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1.5 * d; g.beginPath(); g.arc(xi, numY - 6 * d, 14 * d, 0, Math.PI * 2); g.stroke(); }
-    // playhead
-    const xp = x(now()); if (xp >= 0 && xp <= W) { g.shadowColor = 'rgba(169,164,255,.9)'; g.shadowBlur = 12 * d; g.fillStyle = '#fff'; g.fillRect(xp - d, band, 2 * d, H - band); g.shadowBlur = 0; }
+    // playhead, with a handle on top to drag it
+    const tp = now(), xp = x(tp);
+    if (xp >= 0 && xp <= W) {
+      g.shadowColor = 'rgba(169,164,255,.9)'; g.shadowBlur = 12 * d; g.fillStyle = '#fff'; g.fillRect(xp - d, band, 2 * d, H - band); g.shadowBlur = 0;
+      g.fillStyle = scrub ? '#F5D76E' : '#fff'; g.beginPath(); g.roundRect(xp - 6 * d, band - 4 * d, 12 * d, 10 * d, 3 * d); g.fill();
+      g.beginPath(); g.moveTo(xp - 6 * d, band + 6 * d); g.lineTo(xp + 6 * d, band + 6 * d); g.lineTo(xp, band + 12 * d); g.fill();
+    }
+    sparkles(g, d, xp, W, waveTop, waveH, tp);
+    if (xp >= 0 && xp <= W) loupe(g, d, xp, W, waveTop, tp);
     g.setTransform(1, 0, 0, 1, 0, 0);
+  }
+  /** The loupe at the playhead: about half a second of the music around it, close up, with the beats, for exact edits. */
+  function loupe(g, d, xp, W, top, t) {
+    const ch = S.song.rendered; if (!ch) return;
+    const lw = 190 * d, lh = 80 * d, half = 0.3, sr = S.song.buffer.sampleRate;
+    const right = xp + 12 * d + lw < W, lx = right ? xp + 12 * d : xp - 12 * d - lw, ly = top + 6 * d;
+    g.save();
+    g.fillStyle = 'rgba(10,13,20,.9)'; g.strokeStyle = scrub ? '#F5D76E' : 'rgba(169,164,255,.7)'; g.lineWidth = 1.2 * d;
+    g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 12 * d;
+    g.beginPath(); g.roundRect(lx, ly, lw, lh, 8 * d); g.fill(); g.shadowBlur = 0; g.stroke();
+    // a little arm from the loupe to the playhead
+    g.beginPath(); g.moveTo(right ? lx : lx + lw, ly + lh / 2); g.lineTo(xp, ly + lh / 2); g.stroke();
+    g.beginPath(); g.roundRect(lx, ly, lw, lh, 8 * d); g.clip();
+    const n = ch[0].length, mid = ly + lh / 2 + 5 * d, amp = lh / 2 - 9 * d, cols = Math.round(lw / d / 1.5);
+    const tA = t - half, per = 2 * half * sr / cols, cw = lw / cols;
+    // beats in view
+    const B = S.map.beats; let bi = Math.max(0, Counts.nearestBeat(S.map, tA) - 1);
+    for (; bi < B.length && B[bi] < t + half; bi++) { if (B[bi] < tA) continue; const bx = lx + (B[bi] - tA) / (2 * half) * lw, one = S.lay.count[bi] === 1;
+      g.fillStyle = one ? TAPES[(((S.lay.phrase[bi] % 6) + 6) % 6)] : 'rgba(255,255,255,.22)'; g.fillRect(bx - (one ? d : d / 2), ly + 13 * d, one ? 2 * d : d, lh - 13 * d);
+      g.font = `700 ${9 * d}px Inter, sans-serif`; g.textAlign = 'left'; g.fillText(String(S.lay.count[bi]), bx + 2.5 * d, ly + 21 * d); }
+    const LO = new Float32Array(cols), HI = new Float32Array(cols); let pk = 1e-4;
+    for (let c = 0; c < cols; c++) {
+      const a = Math.floor(tA * sr + c * per), b = Math.floor(tA * sr + (c + 1) * per); let lo = 0, hi = 0;
+      for (let i = Math.max(0, a); i < Math.min(n, b); i++) { let v = 0; for (const q of ch) v += q[i]; v /= ch.length; if (v < lo) lo = v; if (v > hi) hi = v; }
+      LO[c] = lo; HI[c] = hi; pk = Math.max(pk, hi, -lo);
+    }
+    const zoomY = Math.min(8, 0.95 / pk);   // the loupe fills its height, so quiet detail shows too
+    for (let c = 0; c < cols; c++) {
+      const lo = LO[c] * zoomY, hi = HI[c] * zoomY;
+      g.fillStyle = c * cw + lx < xp - (right ? 0 : 0) && tA + (c + 0.5) * per / sr < t ? '#A9A4FF' : '#5d6785';
+      g.fillRect(lx + c * cw, mid - hi * amp, Math.max(d, cw - 0.4 * d), Math.max(d, (hi - lo) * amp));
+    }
+    g.fillStyle = '#fff'; g.fillRect(lx + lw / 2 - d / 2, ly, d, lh);
+    g.fillStyle = 'rgba(233,236,245,.85)'; g.font = `600 ${9.5 * d}px "JetBrains Mono", monospace`; g.textAlign = 'left';
+    g.fillText(fmt(t, 2), lx + 7 * d, ly + 11 * d);
+    g.textAlign = 'right'; g.fillStyle = 'rgba(151,160,184,.9)'; g.fillText(`${Math.max(2, Math.round(span() / (2 * half)))}× closer`, lx + lw - 7 * d, ly + 11 * d);
+    g.restore();
+  }
+  /** Sparkles from the playhead while the song plays, in the colour of the eight it's in; a burst on every 1. */
+  let sparks = [], sparkT = 0, sparkBeat = -1;
+  function sparkles(g, d, xp, W, top, h, t) {
+    const nowMs = performance.now(), dt = Math.min(0.05, (nowMs - (sparkT || nowMs)) / 1000); sparkT = nowMs;
+    if (!playing) { sparks = []; sparkBeat = -1; return; }
+    if (xp >= 0 && xp <= W) {
+      const bi = Math.max(0, Counts.nearestBeat(S.map, t) - (S.map.beats[Counts.nearestBeat(S.map, t)] > t ? 1 : 0));
+      const col = TAPES[(((S.lay.phrase[bi] % 6) + 6) % 6)] || '#A9A4FF';
+      const emit = (k, burst) => { for (let q = 0; q < k; q++) { const a = Math.random() * Math.PI * 2, v = (burst ? 60 + Math.random() * 140 : 15 + Math.random() * 50) * d;
+        sparks.push({ x: xp, y: top + Math.random() * h, vx: Math.cos(a) * v - (burst ? 0 : 25 * d), vy: Math.sin(a) * v - 20 * d, life: 0, max: 0.5 + Math.random() * (burst ? 0.9 : 0.6), r: (1.5 + Math.random() * (burst ? 3.5 : 2.2)) * d, col: Math.random() < 0.25 ? '#fff' : col }); } };
+      emit(dt > 0 ? 2 : 0, false);
+      if (bi !== sparkBeat) { if (sparkBeat >= 0 && S.lay.count[bi] === 1) emit(22, true); else if (sparkBeat >= 0) emit(5, true); sparkBeat = bi; }
+    }
+    if (sparks.length > 400) sparks.splice(0, sparks.length - 400);
+    g.save(); g.globalCompositeOperation = 'lighter';
+    sparks = sparks.filter(p => (p.life += dt) < p.max);
+    for (const p of sparks) {
+      p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 40 * d * dt; p.vx *= 0.98;
+      const f = 1 - p.life / p.max, r = p.r * (0.5 + f);
+      g.globalAlpha = f; g.fillStyle = p.col; g.shadowColor = p.col; g.shadowBlur = 8 * d;
+      // a four-point star
+      g.beginPath(); g.moveTo(p.x, p.y - r * 2); g.quadraticCurveTo(p.x, p.y, p.x + r * 2, p.y); g.quadraticCurveTo(p.x, p.y, p.x, p.y + r * 2); g.quadraticCurveTo(p.x, p.y, p.x - r * 2, p.y); g.quadraticCurveTo(p.x, p.y, p.x, p.y - r * 2); g.fill();
+    }
+    g.restore();
   }
 
   function drawOverview() {
@@ -1524,7 +1594,10 @@
   }
 
   // ---------- mouse ----------
-  let hover = -1, drag = null, moveHover = -1, secDrag = null;
+  let hover = -1, drag = null, moveHover = -1, secDrag = null, scrub = false;
+  /** Is the pointer on the playhead (the line or its handle)? Then it can be dragged. */
+  const onPlayhead = e => { if (!S.song) return false; const r = cv.getBoundingClientRect(), y = e.clientY - r.top; if (y < 24) return false;
+    return Math.abs(e.clientX - r.left - (now() - S.view.start) / span() * r.width) < 7; };
   const runT0 = r => (r.a === 0 ? 0 : S.map.beats[r.a]), runT1 = r => (r.b < S.map.beats.length ? S.map.beats[r.b] : S.song.duration);
   /** Where a dragged section would go: before the nearest section start, or before the nearest 1 if that's much closer. */
   function secDropAt(t) {
@@ -1557,8 +1630,10 @@
       if (secDrag.moved) { const to = secDrag.edge ? edgeTarget(timeAt(e)) : secDropAt(timeAt(e)); if (to !== secDrag.to) { secDrag.to = to; draw(); } }
       return;
     }
+    if (scrub) { seek(Math.max(0, Math.min(S.song.duration, timeAt(e)))); draw(); return; }
     const top = e.clientY - cv.getBoundingClientRect().top < 24;
-    if (top) { const t = timeAt(e), run = secRuns().find(r => runT0(r) <= t && runT1(r) > t); const edge = run && run.a > 0 && Math.abs((t - runT0(run)) * cv.getBoundingClientRect().width / span()) < 8; cv.style.cursor = edge ? 'ew-resize' : 'grab'; }
+    if (!top && !drag && onPlayhead(e)) { cv.style.cursor = 'ew-resize'; }
+    else if (top) { const t = timeAt(e), run = secRuns().find(r => runT0(r) <= t && runT1(r) > t); const edge = run && run.a > 0 && Math.abs((t - runT0(run)) * cv.getBoundingClientRect().width / span()) < 8; cv.style.cursor = edge ? 'ew-resize' : 'grab'; }
     else cv.style.cursor = '';
     if (S.mode === 'move') { const m = dropAt(timeAt(e)); if (m !== moveHover) { moveHover = m; draw(); } return; }
     if (drag) {
@@ -1572,6 +1647,7 @@
   cv.addEventListener('mousedown', e => {
     if (!S.map || e.button !== 0) return;
     if (S.mode === 'move') { const i = dropAt(timeAt(e)); moveHover = -1; edits.moveTo(i); return; }
+    if (onPlayhead(e)) { scrub = true; draw(); return; }
     if (e.clientY - cv.getBoundingClientRect().top < 24) {
       const t = timeAt(e), runs = secRuns(), run = runs.find(r => runT0(r) <= t && runT1(r) > t);
       if (!run) return;
@@ -1583,6 +1659,7 @@
     drag = { cell: cellAt(timeAt(e)), x: e.clientX, moved: false };
   });
   window.addEventListener('mouseup', e => {
+    if (scrub) { scrub = false; draw(); return; }
     if (secDrag) {
       const d = secDrag; secDrag = null; draw();
       if (!d.moved) { secMenu(d.run, d.x, d.y + 8); return; }
@@ -1730,5 +1807,5 @@
   window.addEventListener('resize', draw);
   S.findSong = findSong; S.findLinks = findLinks; S.showFound = showFound;
   S.sec = sec; S.makeFit = makeFit; S.useFit = useFit; S.secRuns = secRuns; S.fitOptions = () => fitOptions;
-  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.saveMp3 = saveMp3; S.saveDance = saveDance; S.saveProject = saveProject; S.showTab = showTab; S.findLyrics = findLyrics; S.transcribe = transcribe; S.txOffer = txOffer; S.getModel = getModel; S.learnSong = learnSong; S.fxReady = () => fxReady; S.fxApply = fxApply; S.stretchRender = async () => Effects.stretchOffline(S.song.rendered, S.song.src.sampleRate, rate(), STRETCH); S.setSpeed = setSpeed; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.busyWords = busyWords; S.sendWorkbook = sendWorkbook; S.sendMail = sendMail; S.busyFact = busyFact; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
+  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.saveMp3 = saveMp3; S.saveDance = saveDance; S.saveProject = saveProject; S.showTab = showTab; S.findLyrics = findLyrics; S.transcribe = transcribe; S.txOffer = txOffer; S.getModel = getModel; S.learnSong = learnSong; S.fxReady = () => fxReady; S.fxApply = fxApply; S.stretchRender = async () => Effects.stretchOffline(S.song.rendered, S.song.src.sampleRate, rate(), STRETCH); S.setSpeed = setSpeed; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.spanSec = () => span(); S.busyWords = busyWords; S.sendWorkbook = sendWorkbook; S.sendMail = sendMail; S.busyFact = busyFact; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
 })();

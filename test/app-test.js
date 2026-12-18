@@ -86,6 +86,15 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await shot(w, '04b-whole-song');
     await w.click('#btnZoomAll'); assert.strictEqual(await w.locator('#zoomLabel').innerText(), '4 eights');
   });
+  await t('drag the playhead by its handle (the loupe shows it close up)', async () => {
+    await w.evaluate(() => { const S = window.SME; S.stop(); S.sel = null; S.view.start = 0; S.refresh(); });
+    const p = await w.evaluate(() => { const S = window.SME, r = document.getElementById('cv').getBoundingClientRect(), sp = S.span ? S.span() : null; return { x: r.left + (S.now() - S.view.start) / (window.SME.spanSec()) * r.width, y: r.top + 60, w: r.width }; });
+    const t0 = await w.evaluate(() => window.SME.now());
+    await w.mouse.move(p.x, p.y + 40); await w.mouse.down(); await w.mouse.move(p.x + p.w * 0.2, p.y + 40, { steps: 5 }); await w.mouse.up();
+    const t1 = await w.evaluate(() => window.SME.now());
+    assert(t1 > t0 + 0.5, `the playhead moved: ${t0} -> ${t1}`);
+    assert.strictEqual(await w.evaluate(() => window.SME.sel), null, 'dragging the playhead selects nothing');
+  });
   await t('plays, with the count-along click', async () => {
     await w.check('#chkClick', { force: true });
     await w.evaluate(() => window.SME.play(4.3));

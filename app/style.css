@@ -445,3 +445,24 @@ main:has(#busy:not([hidden])) #empty{visibility:hidden}
 .send-row input{background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font:inherit; font-size:13px}
 .send-info:empty{display:none}
 .send-info{font-size:12.5px; line-height:1.5}
+
+/* fun, simple motion (0.24): the count pops on every beat, the lane glows when an edit lands, pages slide in, buttons press */
+.now-count{display:inline-block; transform-origin:center 70%}
+.now-count.pop{animation:cpop .28s cubic-bezier(.3,1.6,.5,1)}
+.now-count.pop-one{animation:cpop1 .42s cubic-bezier(.3,1.6,.5,1)}
+@keyframes cpop{0%{transform:scale(1.25)}100%{transform:scale(1)}}
+@keyframes cpop1{0%{transform:scale(1.6) rotate(-6deg); text-shadow:0 0 18px currentColor}100%{transform:scale(1) rotate(0); text-shadow:none}}
+.lane.edited{animation:edflash .7s ease-out}
+@keyframes edflash{0%{box-shadow:0 0 0 2px rgba(245,215,110,.9), 0 0 40px rgba(245,215,110,.45)}100%{box-shadow:0 0 0 0 rgba(245,215,110,0), 0 0 0 rgba(245,215,110,0)}}
+.tab-page:not([hidden]){animation:pagein .32s cubic-bezier(.2,.8,.2,1)}
+@keyframes pagein{from{opacity:0; transform:translateY(8px)}to{opacity:1; transform:none}}
+.btn{transition:transform .12s ease, box-shadow .2s ease, background .2s ease, border-color .2s ease}
+.btn:not(:disabled):hover{transform:translateY(-1px)}
+.btn:not(:disabled):active{transform:translateY(1px) scale(.97)}
+.btn.primary:not(:disabled):hover{box-shadow:0 6px 18px -6px rgba(143,137,255,.7)}
+#btnPlay.playing{animation:playglow 1.6s ease-in-out infinite}
+@keyframes playglow{0%,100%{box-shadow:0 0 0 0 rgba(169,164,255,.5)}50%{box-shadow:0 0 0 10px rgba(169,164,255,0)}}
+.chip{animation:chipin .4s cubic-bezier(.3,1.4,.5,1) backwards}
+@keyframes chipin{from{opacity:0; transform:translateY(-6px) scale(.9)}}
+.tx-row, .theory li{animation:pagein .3s ease backwards}
+@media (prefers-reduced-motion: reduce){ .now-count.pop, .now-count.pop-one, .lane.edited, .tab-page:not([hidden]), #btnPlay.playing, .chip, .tx-row, .theory li{animation:none} }
