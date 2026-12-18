@@ -220,6 +220,11 @@ const refDir = path.join(R, 'test', 'ref');
       }
     }
   });
+  await t('a song that hardly changes is still cut into sections of at most 8 eights', () => {
+    const Syn = require('./synth-song.js'), s = Syn.make([['Verse', 26, { chords: ['Am', 'F', 'C', 'G'], loud: 0.55, drums: 1 }]], { bpm: 120 });
+    const cr = Keys.chroma(s.ch, s.sr, s.map.beats), L = Sections.list(s.map, Sections.detect(s.map, cr, Sections.energy(s.ch, s.sr, s.map.beats)));
+    assert(L.length >= 4 && L.every(x => x.b - x.a <= 64), L.map(x => `${x.name} ${(x.b - x.a) / 8}`).join(', '));
+  });
   await t('music theory: chords on every beat of a made-up song, chord moves, 32-count phrases, cut words, endings', () => {
     const Theory = require(path.join(R, 'app', 'js', 'theory.js')), Syn = require('./synth-song.js');
     const NOTE = { C: 0, 'C#': 1, D: 2, Eb: 3, E: 4, F: 5, 'F#': 6, G: 7, Ab: 8, A: 9, Bb: 10, B: 11 };

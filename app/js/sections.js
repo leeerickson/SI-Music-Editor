@@ -295,6 +295,19 @@
           a = next;
         }
       }
+      // a long run of the same part (a song that changes little) is cut where the music changes most, into pieces
+      // of at most 8 eights, so a teacher can still cut, move and repeat it a piece at a time
+      if (starts.length === 1 && r.b - r.a > 8) {
+        starts = [];
+        for (let a = r.a; ; ) {
+          starts.push(a);
+          if (r.b - a <= 8) break;
+          let cut = -1, cs = -Infinity;
+          for (const p of r.parts) if (p >= a + 2 && p <= a + 8 && r.b - p >= 2) { const s = bound(p) + (shape[p - a] ?? -0.2); if (s > cs) { cs = s; cut = p; } }
+          if (cut < 0) cut = Math.min(a + 4, r.b - 2);   // no part boundary in reach: every 4 eights (32 counts)
+          a = cut;
+        }
+      }
       for (const a of starts) out.push({ t: map.beats[F[a].s], label: r.label });
     }
     out[0].t = 0;

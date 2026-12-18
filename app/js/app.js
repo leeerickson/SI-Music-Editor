@@ -300,7 +300,9 @@
     $('chipMeter').textContent = S.map.meter === 3 ? '3/4, counts of 6' : '4/4, counts of 8';
     $('chipKey').textContent = S.keys && S.keys.song >= 0 ? Keys.keyName(S.keys.song) : 'Key unclear';
     const steady = t.drift < 2.5;
-    $('tempoInfo').innerHTML = `<b>${t.bpm.toFixed(1)} BPM</b>, ${steady ? 'steady' : `the tempo moves about ${t.drift.toFixed(0)}% (a live band, or a song that builds)`}. ${S.map.beats.length} beats, ${countPhrases()} ${S.lay.P === 6 ? 'six' : 'eight'}-counts.`;
+    $('tempoInfo').innerHTML = `<b>${t.bpm.toFixed(1)} BPM</b>, ${steady ? 'steady' : `the tempo moves about ${t.drift.toFixed(0)}% (a live band, or a song that builds)`}. ${S.map.beats.length} beats, ${countPhrases()} ${S.lay.P === 6 ? 'six' : 'eight'}-counts.`
+      + (S.map.meter !== 3 && t.bpm > 175 ? ` <span class="join-warn"><b>That's very fast to count in 8s.</b> If you count it at half that speed, press Half time.</span>`
+        : t.bpm < 65 ? ` <span class="join-warn"><b>That's very slow to count in 8s.</b> If you count it twice as fast, press Double time.</span>` : '');
     $('fxOne').disabled = $('fxRestart').disabled = S.pick < 0;
     $('btnUndo').disabled = !S.undo.length; $('btnRedo').disabled = !S.redo.length;
     $('btnUndo').title = S.undo.length ? `Undo ${S.undo[S.undo.length - 1].label} (Ctrl Z)` : 'Undo (Ctrl Z)';
