@@ -15,7 +15,8 @@ self.onmessage = async ({ data }) => {
     if ((await fetch('sme-model://local/models/../settings.json')).ok) throw new Error('served a file outside the models folder');
     if (!(data.audio instanceof Float32Array) || Math.abs(data.audio.length / 16000 - data.seconds) > 0.01) throw new Error('audio is not 16 kHz');
     self.postMessage({ type: 'load', file: enc, progress: 50 }); self.postMessage({ type: 'load', file: enc, progress: 100 });
-    for (let i = 0; i < data.chunks; i++) { self.postMessage({ type: 'listen', done: i, total: data.chunks }); await new Promise(r => setTimeout(r, 300)); }
+    const said = ['Hold on', 'to the sky', 'we dance', 'till the morning', 'turn it around'];
+    for (let i = 0; i < data.chunks; i++) { self.postMessage({ type: 'listen', done: i, total: data.chunks }); self.postMessage({ type: 'words', text: said[i % said.length] }); await new Promise(r => setTimeout(r, 300)); }
     self.postMessage({ type: 'done', info: { encoderBytes: n, device: data.device, external: data.external }, chunks: [
       { text: ' ♪♪', timestamp: [0, 1.5] },
       { text: ' Hold on to the sky', timestamp: [2.1, 5.4] },

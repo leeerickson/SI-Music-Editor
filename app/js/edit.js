@@ -1,7 +1,9 @@
 /* SI Music Editor: editing. Pure functions shared by the app and the tests.
  *
  * The original song is never changed. An edit is a list of pieces of it, played one after the other:
- *   edit = { segs: [{ t0, t1 }], fadeOut: seconds }   (source seconds; piece ends are always beat times)
+ *   edit = { segs: [{ t0, t1 }], fadeOut: seconds,       (source seconds; piece ends are always beat times)
+ *            tx: { joinKey: { type, beats } },          how a join changes over (see TX; none = a clean cut, which
+ *            endTx: { type, beats } }                    becomes a short dissolve where singing carries over the cut)
  * From the edit and the song's beat map come the edited beat map (what the teacher sees and counts along to) and the
  * edited audio. At every join the two pieces are lined up on the beat, cut just before the drum hit of the piece that
  * comes in, crossfaded, and level matched, so the counts carry on evenly and nothing jumps.
@@ -14,9 +16,43 @@
   const EPS = 1e-6;
 
   const whole = duration => ({ segs: [{ t0: 0, t1: duration }], fadeOut: 0 });
-  const cloneEdit = e => ({ segs: e.segs.map(s => ({ t0: s.t0, t1: s.t1 })), fadeOut: e.fadeOut || 0 });
+  function cloneEdit(e) {
+    const c = { segs: e.segs.map(s => ({ t0: s.t0, t1: s.t1 })), fadeOut: e.fadeOut || 0 };
+    if (e.fadeIn) c.fadeIn = e.fadeIn;
+    if (e.vol && e.vol.length) c.vol = e.vol.map(v => ({ ...v }));
+    if (e.tx && Object.keys(e.tx).length) c.tx = JSON.parse(JSON.stringify(e.tx));
+    if (e.endTx && e.endTx.type) c.endTx = { ...e.endTx };
+    return c;
+  }
   const length = e => e.segs.reduce((s, g) => s + g.t1 - g.t0, 0);
-  const isWhole = (e, duration) => e.segs.length === 1 && e.segs[0].t0 < EPS && Math.abs(e.segs[0].t1 - duration) < EPS && !e.fadeOut;
+  const isWhole = (e, duration) => e.segs.length === 1 && e.segs[0].t0 < EPS && Math.abs(e.segs[0].t1 - duration) < EPS && !e.fadeOut && !e.fadeIn && !(e.vol && e.vol.length) && !(e.endTx && e.endTx.type);
+
+  // ---------- transitions ----------
+  /** The ways a join (or the ending) can change over. beats: how many beats before the join it takes (the counts never move). */
+  const TX = {
+    cut:      { name: 'Clean cut', beats: 0, tip: 'On the beat, just before the drum hit. Where singing carries over the cut, a short dissolve.' },
+    dissolve: { name: 'Dissolve', beats: 0, tip: 'A short blend of the two sides, about half a beat' },
+    stutter:  { name: 'Stutter', beats: 2, tip: 'The last beats repeat the 1 faster and faster: 8ths, 16ths, 32nds' },
+    echo:     { name: 'Echo out', beats: 2, tip: 'The last beats echo on in time with the music while the next part starts' },
+    reverb:   { name: 'Reverb wash', beats: 2, tip: 'The last beats swell into a big room that rings on over the next part' },
+    tapestop: { name: 'Tape stop', beats: 2, tip: 'The music slows down and stops, like a tape machine switched off' },
+    backspin: { name: 'Backspin', beats: 2, tip: 'A DJ rewind: the music spins backwards, then the next part drops' },
+    reverse:  { name: 'Reverse', beats: 1, tip: 'The last beat plays backwards, swelling into the next part' },
+    filter:   { name: 'Filter sweep', beats: 4, tip: 'The sound closes down to just the bass, then the next part comes in full' },
+  };
+  /** The key a join's transition is kept under: which song times it joins (so it stays with that join through other edits). */
+  const joinKey = (edit, k) => `${edit.segs[k - 1].t1.toFixed(3)}>${edit.segs[k].t0.toFixed(3)}`;
+  const txOf = (edit, k) => (edit.tx && edit.tx[joinKey(edit, k)]) || null;
+  /** Set join k's transition (k = index of the piece that comes in; k = segs.length means the ending). type 'cut' clears it. */
+  function setTx(edit, k, type, beats) {
+    const e = cloneEdit(edit), tx = type && type !== 'cut' ? { type, beats: beats || TX[type].beats } : null;
+    if (k >= e.segs.length) { if (tx && tx.type !== 'dissolve') e.endTx = tx; else delete e.endTx; return e; }
+    const key = joinKey(e, k);
+    e.tx = e.tx || {};
+    if (tx) e.tx[key] = tx; else delete e.tx[key];
+    if (!Object.keys(e.tx).length) delete e.tx;
+    return e;
+  }
 
   /** Pieces next to each other in the song become one piece again (no join where there is no cut). */
   function tidy(segs) {
@@ -62,6 +98,44 @@
     return insert(e, t >= b ? t - (b - a) : t, pieces);
   }
   const repeat = (edit, a, b) => insert(edit, b, copyRange(edit, a, b));
+  /** Start the song at edited time a, and fade it in from a to b. */
+  function fadeStart(edit, a, b) {
+    const e = cut(edit, 0, a);
+    e.fadeIn = Math.max(0, b - a);
+    return e;
+  }
+  /** Make edited a..b louder or quieter by db (kept as song times, so it moves with that music through later edits). */
+  function setVolume(edit, a, b, db) {
+    const e = cloneEdit(edit), o = offsets(e);
+    let vol = (e.vol || []).slice();
+    e.segs.forEach((s, k) => {
+      const ca = Math.max(a, o[k]), cb = Math.min(b, o[k] + s.t1 - s.t0);
+      if (cb - ca < 1e-3) return;
+      const s0 = s.t0 + ca - o[k], s1 = s.t0 + cb - o[k];
+      // the new range replaces what it covers of older ones
+      const keep = [];
+      for (const v of vol) {
+        if (v.s1 <= s0 + EPS || v.s0 >= s1 - EPS) { keep.push(v); continue; }
+        if (v.s0 < s0 - EPS) keep.push({ s0: v.s0, s1: s0, db: v.db });
+        if (v.s1 > s1 + EPS) keep.push({ s0: s1, s1: v.s1, db: v.db });
+      }
+      if (Math.abs(db) > 0.05) keep.push({ s0, s1, db });
+      vol = keep;
+    });
+    vol.sort((p, q) => p.s0 - q.s0);
+    if (vol.length) e.vol = vol; else delete e.vol;
+    return e;
+  }
+  /** The volume change (dB) at song time t from edit.vol, ramped over 30 ms at each end. */
+  function volAt(vol, t) {
+    if (!vol) return 0;
+    const R = 0.03;
+    for (const v of vol) if (t > v.s0 - R && t < v.s1 + R) {
+      const r = Math.min(1, (t - v.s0 + R) / (2 * R), (v.s1 + R - t) / (2 * R));
+      return v.db * Math.max(0, r);
+    }
+    return 0;
+  }
   /** Keep the song up to edited time b, and fade it out from a to b. */
   function fadeEnding(edit, a, b) {
     const e = cut(edit, b, length(edit) + 1);
@@ -139,48 +213,194 @@
 
   /** Render the edited song. ch: source channels (Float32Array[]), sr: their rate, beatLen: seconds per beat
    *  (for level matching). Returns { channels, joins: [{ t, xfade, gainDb }] }. */
-  function render(ch, sr, edit, beatLen = 0.5) {
-    const segs = edit.segs, o = offsets(edit), total = Math.round(length(edit) * sr), nc = ch.length;
+  function render(ch, sr, edit, beatLen = 0.5, opts = {}) {
+    const segs = edit.segs, o = offsets(edit), body = Math.round(length(edit) * sr), nc = ch.length;
+    const endTx = edit.endTx && TX[edit.endTx.type] ? edit.endTx : null;
+    const tailN = endTx && (endTx.type === 'echo' || endTx.type === 'reverb') ? Math.round(tailLen(endTx, beatLen) * sr) : 0;
+    const total = body + tailN;
     const out = []; for (let c = 0; c < nc; c++) out.push(new Float32Array(total));
-    const PRE = 0.003, joins = [];
+    const PRE = 0.003, joins = [], carry = opts.carry || [];
     // plan each boundary: cut time relative to the join, crossfade length, gain for the piece that comes in
     const plan = segs.map(() => ({ inCut: 0, inFade: 0, outCut: 0, outFade: 0, gain: 1 }));
     for (let k = 1; k < segs.length; k++) {
       const A = segs[k - 1], Bs = segs[k];
       const dA = attackNear(ch, sr, A.t1), dB = attackNear(ch, sr, Bs.t0);
-      const clear = dB != null;
-      const cutAt = Math.min(dA ?? 0, dB ?? 0, 0.012) - PRE;        // just before the earlier of the two hits
-      const xf = clear ? 0.012 : 0.05;                              // short over a drum hit, longer for soft music
+      const clear = dB != null, set = txOf(edit, k);
+      let type = set && TX[set.type] ? set.type : 'cut';
+      const auto = type === 'cut' && !!carry[k - 1];                // singing carries over this cut: blend it
+      if (auto) type = 'dissolve';
+      let cutAt = Math.min(dA ?? 0, dB ?? 0, 0.012) - PRE;          // just before the earlier of the two hits
+      let xf = clear ? 0.012 : 0.05;                                // short over a drum hit, longer for soft music
+      if (type === 'dissolve') { xf = Math.min(0.25, Math.max(0.12, beatLen / 2)); cutAt += xf / 2; }   // centred on the join
       const ra = rms(ch, (A.t1 - 2 * beatLen) * sr, A.t1 * sr), rb = rms(ch, (Bs.t0 - 2 * beatLen) * sr, Bs.t0 * sr);
       let gdb = ra > 1e-5 && rb > 1e-5 ? 20 * Math.log10(ra / rb) : 0;
       gdb = Math.abs(gdb) > 9 ? 0 : gdb / 2;                         // a big change is the music's own; smooth half of a small one
       plan[k - 1].outCut = cutAt; plan[k - 1].outFade = xf;
       Object.assign(plan[k], { inCut: cutAt, inFade: xf, gain: Math.pow(10, gdb / 20) });
-      joins.push({ t: o[k], xfade: xf, gainDb: +gdb.toFixed(2), attack: clear });
+      if (type !== 'cut' && type !== 'dissolve') plan[k - 1].fx = { type, beats: set.beats || TX[type].beats };
+      joins.push({ t: o[k], xfade: xf, gainDb: +gdb.toFixed(2), attack: clear, type, auto });
     }
+    if (endTx) plan[segs.length - 1].fx = { type: endTx.type, beats: endTx.beats || TX[endTx.type].beats, end: true };
+    const tails = [], vol = edit.vol && edit.vol.length ? edit.vol : null;
     for (let k = 0; k < segs.length; k++) {
       const s = segs[k], p = plan[k], len = s.t1 - s.t0;
       // this piece sounds from (its start + inCut - inFade) to (its end + outCut), in its own time
       const a = k === 0 ? 0 : p.inCut - p.inFade, b = k === segs.length - 1 ? len : len + p.outCut;
-      const ia = Math.round((o[k] + a) * sr), ib = Math.min(total, Math.round((o[k] + b) * sr));
+      const ia = Math.round((o[k] + a) * sr), ib = Math.min(body, Math.round((o[k] + b) * sr));
       const shift = Math.round((s.t0 - o[k]) * sr);                  // source sample = out sample + shift
       const fadeIn0 = k === 0 ? ia : ia, fadeInN = k === 0 ? (s.t0 > EPS ? Math.round(0.004 * sr) : 0) : Math.round(p.inFade * sr);
       const fadeOutN = k === segs.length - 1 ? (s.t1 < ch[0].length / sr - EPS ? Math.round(0.006 * sr) : 0) : Math.round(p.outFade * sr);
       const rampN = Math.round(beatLen * sr), g0 = p.gain;
+      // a transition out of this piece: its last beats come from the effect instead of the song
+      let r0 = Infinity, fx = null;
+      if (p.fx) {
+        r0 = Math.max(Math.max(0, ia) + (k === 0 ? 0 : Math.round(p.inFade * sr)), Math.round((o[k] + len - p.fx.beats * beatLen) * sr));
+        if (r0 < ib) {
+          fx = outFx(ch, sr, p.fx.type, r0 + shift, ib - r0, beatLen);
+          if (fx.tail) tails.push({ at: r0, data: fx.tail });
+        } else r0 = Infinity;
+      }
       for (let i = Math.max(0, ia); i < ib; i++) {
         const si = i + shift; if (si < 0 || si >= ch[0].length) continue;
         let g = 1;
         const fi = i - fadeIn0; if (fi < fadeInN) g *= Math.sin(Math.PI / 2 * (fi + 0.5) / fadeInN);
         const fo = ib - 1 - i; if (fo < fadeOutN) g *= Math.sin(Math.PI / 2 * (fo + 0.5) / fadeOutN);
         if (g0 !== 1) { const r = i - (ia + fadeInN); g *= r <= 0 ? g0 : r >= rampN ? 1 : g0 + (1 - g0) * (0.5 - 0.5 * Math.cos(Math.PI * r / rampN)); }
-        for (let c = 0; c < nc; c++) out[c][i] += ch[c][si] * g;
+        if (vol) { const v = volAt(vol, si / sr); if (v) g *= Math.pow(10, v / 20); }
+        if (i >= r0 && fx.dry) { for (let c = 0; c < nc; c++) out[c][i] += fx.dry[c][i - r0] * g; }
+        else for (let c = 0; c < nc; c++) out[c][i] += ch[c][si] * g;
       }
     }
     if (edit.fadeOut > 0) {
-      const n = Math.min(total, Math.round(edit.fadeOut * sr));
-      for (let i = 0; i < n; i++) { const g = Math.pow(1 - (i + 1) / n, 2); for (let c = 0; c < nc; c++) out[c][total - n + i] *= g; }
+      const n = Math.min(body, Math.round(edit.fadeOut * sr));
+      for (let i = 0; i < n; i++) { const g = Math.pow(1 - (i + 1) / n, 2); for (let c = 0; c < nc; c++) out[c][body - n + i] *= g; }
     }
-    return { channels: out, joins };
+    if (edit.fadeIn > 0) {
+      const n = Math.min(body, Math.round(edit.fadeIn * sr));
+      for (let i = 0; i < n; i++) { const g = Math.pow((i + 1) / n, 2); for (let c = 0; c < nc; c++) out[c][i] *= g; }
+    }
+    for (const t of tails) for (let c = 0; c < nc; c++) {
+      const d = t.data[Math.min(c, t.data.length - 1)], o2 = out[c];
+      for (let i = 0, n = Math.min(d.length, total - t.at); i < n; i++) o2[t.at + i] += d[i];
+    }
+    return { channels: out, joins, ending: endTx ? endTx.type : null };
+  }
+
+  const tailLen = (fx, beatLen) => fx.type === 'echo' ? 6 * beatLen : Math.min(4, Math.max(2.2, 6 * beatLen));
+  const clampAt = (d, i) => d[i < 0 ? 0 : i >= d.length ? d.length - 1 : i];
+  /** Linear read of channel d at a fractional sample position. */
+  function readAt(d, pos) { const i = Math.floor(pos), f = pos - i; return clampAt(d, i) * (1 - f) + clampAt(d, i + 1) * f; }
+
+  /** The effect that replaces n samples of the song from source sample s0 (the last beats before a join or the end).
+   *  Returns { dry: channels of n samples (or null: the song plays as it is), tail: channels added from the same
+   *  output sample on, running past the join (echo and reverb) }. */
+  function outFx(ch, sr, type, s0, n, beatLen) {
+    const bl = beatLen * sr, nc = ch.length, mk = len => { const r = []; for (let c = 0; c < nc; c++) r.push(new Float32Array(len)); return r; };
+    if (type === 'stutter') {
+      // repeat the 1 (the first slice of the region): 8th notes, then 16ths, then 32nds
+      const beats = n / bl, base = beats >= 2 ? bl / 2 : bl / 4;
+      const parts = [[0, 0.5, base], [0.5, 0.75, base / 2], [0.75, 1.01, base / 4]];
+      const dry = mk(n), up = Math.round(0.0015 * sr), down = Math.round(0.004 * sr);
+      for (const [pa, pb, L0] of parts) {
+        const a = Math.round(pa * n), b = Math.min(n, Math.round(pb * n)), L = Math.max(up + down + 8, Math.round(L0));
+        for (let i = a; i < b; i++) {
+          const pos = (i - a) % L, env = Math.min(1, (pos + 0.5) / up, (Math.min(L, b - (i - pos)) - pos) / down);
+          for (let c = 0; c < nc; c++) dry[c][i] = ch[c][s0 + pos] * Math.max(0, env);
+        }
+      }
+      return { dry };
+    }
+    if (type === 'tapestop') {
+      // the speed runs down from 1 to 0 (pitch drops with it); the last part is silent
+      const dry = mk(n), stop = Math.round(n * 0.92);
+      let pos = s0;
+      for (let i = 0; i < n; i++) {
+        const u = Math.min(1, i / stop), r = Math.pow(1 - u, 1.4);
+        const g = i >= stop ? 0 : Math.min(1, (stop - i) / (0.03 * sr));
+        for (let c = 0; c < nc; c++) dry[c][i] = readAt(ch[c], pos) * g;
+        pos += r;
+      }
+      return { dry };
+    }
+    if (type === 'backspin') {
+      // a hand on the record: a short drag, then a fast spin backwards that fades away
+      const dry = mk(n), grab = Math.round(Math.min(n * 0.25, 0.18 * sr));
+      let pos = s0;
+      for (let i = 0; i < n; i++) {
+        const v = i < grab ? 1 - 5 * (i / grab) : -4;
+        const g = Math.pow(1 - i / n, 1.5);
+        for (let c = 0; c < nc; c++) dry[c][i] = readAt(ch[c], pos) * g;
+        pos = Math.max(1, pos + v);
+      }
+      return { dry };
+    }
+    if (type === 'reverse') {
+      // the region backwards, swelling up to the join
+      const dry = mk(n), up = Math.round(0.004 * sr);
+      for (let c = 0; c < nc; c++) for (let i = 0; i < n; i++) {
+        const g = (0.25 + 0.75 * Math.pow(i / n, 2)) * Math.min(1, (i + 0.5) / up, (n - i) / up);
+        dry[c][i] = ch[c][s0 + n - 1 - i] * g;
+      }
+      return { dry };
+    }
+    if (type === 'filter') {
+      // a resonant low-pass closing from 16 kHz to 200 Hz, a touch quieter at the end
+      const dry = mk(n), pre = Math.round(0.02 * sr), Q = 1.6;
+      for (let c = 0; c < nc; c++) {
+        let x1 = 0, x2 = 0, y1 = 0, y2 = 0, b0, b1, b2, a1, a2;
+        for (let i = -pre; i < n; i++) {
+          if ((i + pre) % 32 === 0) {
+            const u = Math.max(0, i) / n, f = Math.min(0.45 * sr, 16000 * Math.pow(200 / 16000, Math.pow(u, 0.8)));
+            const w = 2 * Math.PI * f / sr, al = Math.sin(w) / (2 * Q), cs = Math.cos(w), a0 = 1 + al;
+            b0 = (1 - cs) / 2 / a0; b1 = (1 - cs) / a0; b2 = b0; a1 = -2 * cs / a0; a2 = (1 - al) / a0;
+          }
+          const x = clampAt(ch[c], s0 + i), y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+          x2 = x1; x1 = x; y2 = y1; y1 = y;
+          if (i >= 0) dry[c][i] = y * (1 - 0.3 * i / n);
+        }
+      }
+      return { dry };
+    }
+    if (type === 'echo') {
+      // the region plays as it is; its last beat echoes every half beat, darker each time
+      const T = Math.round(tailLen({ type }, beatLen) * sr), len = n + T, tail = mk(len), d = Math.max(1, Math.round(bl / 2));
+      const inA = Math.max(0, n - Math.round(bl));
+      for (let c = 0; c < nc; c++) {
+        const buf = new Float32Array(len), t = tail[c];
+        for (let i = inA; i < n; i++) buf[i] = ch[c][s0 + i] * Math.min(1, (i - inA) / (0.004 * sr));
+        let lp = 0;
+        for (let i = d; i < len; i++) {
+          // feedback 0.5 through a gentle low-pass
+          lp += 0.35 * (buf[i - d] - lp);
+          const y = lp * 0.5;
+          buf[i] += y; t[i] = y * 0.75;
+        }
+        for (let i = len - Math.round(0.3 * sr); i < len; i++) if (i >= 0) t[i] *= (len - i) / (0.3 * sr);
+      }
+      return { dry: null, tail };
+    }
+    if (type === 'reverb') {
+      // a big room fed by the region, swelling up to the join; it rings on after, then dies away
+      const T = Math.round(tailLen({ type }, beatLen) * sr), len = n + T, tail = mk(len), k = sr / 44100;
+      const combs = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617], aps = [556, 441, 341, 225];
+      for (let c = 0; c < nc; c++) {
+        const sp = c * 23, cb = combs.map(L => ({ b: new Float32Array(Math.round((L + sp) * k)), i: 0, f: 0 }));
+        const ab = aps.map(L => ({ b: new Float32Array(Math.round((L + sp) * k)), i: 0 })), t = tail[c];
+        for (let i = 0; i < len; i++) {
+          const x = i < n ? (ch[0][s0 + i] + (nc > 1 ? ch[1][s0 + i] : ch[0][s0 + i])) * 0.5 * 0.03 * Math.pow(i / n, 1.5) : 0;
+          let y = 0;
+          for (const q of cb) { const o = q.b[q.i]; q.f = o * 0.75 + q.f * 0.25; q.b[q.i] = x + q.f * 0.86; if (++q.i >= q.b.length) q.i = 0; y += o; }
+          for (const q of ab) { const o = q.b[q.i]; q.b[q.i] = y + o * 0.5; y = o - y; if (++q.i >= q.b.length) q.i = 0; }
+          const fade = i < n ? 1 : Math.pow(1 - (i - n) / T, 2);
+          t[i] = y * fade * 2.2;
+        }
+      }
+      // the dry song thins out under the swell
+      const dry = mk(n);
+      for (let c = 0; c < nc; c++) for (let i = 0; i < n; i++) dry[c][i] = ch[c][s0 + i] * (1 - 0.35 * Math.pow(i / n, 2));
+      return { dry, tail };
+    }
+    return { dry: null };
   }
 
   /** A WAV file (24-bit PCM) of the channels. */
@@ -230,5 +450,5 @@
     return 0;
   }
 
-  return { sampleRateOf, whole, cloneEdit, length, isWhole, tidy, copyRange, cut, insert, move, repeat, fadeEnding, offsets, toSource, deriveMap, attackNear, render, encodeWav };
+  return { TX, joinKey, txOf, setTx, outFx, sampleRateOf, whole, cloneEdit, length, isWhole, tidy, copyRange, cut, insert, move, repeat, fadeEnding, fadeStart, setVolume, volAt, offsets, toSource, deriveMap, attackNear, render, encodeWav };
 }));

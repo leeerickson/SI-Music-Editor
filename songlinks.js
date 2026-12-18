@@ -138,6 +138,37 @@ function hookLines(lines) {
   for (const l of lines) { const k = norm(l); if (k.split(' ').length >= 2) count.set(k, (count.get(k) || 0) + 1); }
   return [...count].sort((a, b) => b[1] - a[1] || b[0].length - a[0].length).slice(0, 3).map(([k]) => k.split(' ').slice(0, 7).join(' '));
 }
+/** The phrases sung most (2 to 4 words, or a word sung again and again): songs are mostly named after their hook, and
+ *  the stores search titles, not lyrics, so these are the searches that find a song from its words. */
+function hookPhrases(lines, max = 6) {
+  const count = new Map();
+  for (const l of lines) {
+    const w = norm(l).split(' ').filter(Boolean), seen = new Set();
+    for (let n = 1; n <= 4; n++) for (let i = 0; i + n <= w.length; i++) {
+      const g = w.slice(i, i + n);
+      if (STOP.has(g[0]) || STOP.has(g[n - 1]) || g.every(x => x.length < 3 || STOP.has(x))) continue;
+      if (n === 1 && g[0].length < 5) continue;
+      const k = g.join(' '); if (seen.has(k)) continue; seen.add(k);   // once per line
+      count.set(k, (count.get(k) || 0) + 1);
+    }
+  }
+  const ranked = [...count].filter(([, c]) => c >= 2).map(([k, c]) => [k, c * (1 + 0.35 * (k.split(' ').length - 1))]).sort((a, b) => b[1] - a[1]);
+  const out = [];
+  for (const [k] of ranked) { if (out.some(o => o.includes(k) || k.includes(o))) continue; out.push(k); if (out.length >= max) break; }
+  return out;
+}
+/** Share of the sung lines (3+ real words) that are mostly (60%+) in the lyrics: a dance edit, a cover or a medley
+ *  keeps whole lines of a song even when much of what was sung is from elsewhere or misheard. */
+function lineMatch(lines, lyricsText) {
+  const L = wordsOf(lyricsText); if (!L.size) return { share: 0, n: 0 };
+  let tried = 0, n = 0; const seen = new Set();
+  for (const l of lines) {
+    const k = norm(l); if (seen.has(k)) continue; seen.add(k);
+    const w = [...wordsOf(l)]; if (w.length < 3) continue;
+    tried++; if (w.filter(x => L.has(x)).length / w.length >= 0.6) n++;
+  }
+  return { share: tried ? n / tried : 0, n };
+}
 /** Which song this is. lines = the words written down from the singing (may be empty: an instrumental, or no
  *  transcriber yet); hints = guesses from the file. Candidates come from LRCLIB and the iTunes Store; with words, the
  *  one whose lyrics hold most of what was sung wins (at least 40%); without, a hint must match a song's title and
@@ -150,6 +181,14 @@ async function findByWords({ lines = [], hints = [], seconds } = {}) {
     const list = await getJSON(`${LRCLIB}/search?${new URLSearchParams(h.artist ? { track_name: h.title, artist_name: h.artist } : { q: h.title })}`) || [];
     list.slice(0, 8).forEach(r => addLrc(r, 'name'));
   });
+  // the hook phrases, as titles, in LRCLIB and the store
+  if (sung) for (const ph of hookPhrases(lines, 5)) await tryIt(async () => {
+    (await getJSON(`${LRCLIB}/search?${new URLSearchParams({ track_name: ph })}`) || []).slice(0, 5).forEach(r => addLrc(r, 'words'));
+    for (const it of (await itunes(ph)).slice(0, 4)) {
+      const k = 'i' + norm(it.artist + ' ' + it.title);
+      if (![...cands.values()].some(c => norm(c.artist) === norm(it.artist) && norm(c.title) === norm(it.title)) && !cands.has(k)) cands.set(k, { artist: it.artist, title: it.title, duration: it.ms / 1000, from: 'words' });
+    }
+  });
   if (sung) for (const hook of hookLines(lines)) await tryIt(async () => {
     (await getJSON(`${LRCLIB}/search?${new URLSearchParams({ q: hook })}`) || []).slice(0, 8).forEach(r => addLrc(r, 'words'));
     // the store knows songs by their title, which is often what the chorus sings
@@ -160,13 +199,20 @@ async function findByWords({ lines = [], hints = [], seconds } = {}) {
   });
   const near = c => !seconds || !c.duration || Math.abs(c.duration - seconds) < 25;
   let best = null;
-  for (const c of cands.values()) {
+  // fetching every candidate's lyrics takes a while: the ones whose title is sung, or that the hooks found, go first
+  const sungN = ' ' + norm(sung) + ' ';
+  const list = [...cands.values()].map(c => ({ c, pri: (sungN.includes(' ' + norm(c.title) + ' ') ? 2 : 0) + (c.lrc ? 1 : 0) + (near(c) ? 0.5 : 0) }))
+    .sort((a, b) => b.pri - a.pri).slice(0, 24).map(x => x.c);
+  for (const c of list) {
     let score;
     if (sung) {
       if (!c.lrc) { await tryIt(async () => { const r = await lyrics({ artist: c.artist, title: c.title, seconds }); if (!r.none) c.lrc = { syncedLyrics: r.synced, plainLyrics: r.plain, id: r.id, trackName: r.title, artistName: r.artist, duration: r.duration, instrumental: r.instrumental }; }); }
       const text = c.lrc ? (c.lrc.plainLyrics || String(c.lrc.syncedLyrics || '').replace(/\[[^\]]*\]/g, ' ')) : '';
-      score = wordMatch(sung, text) + (near(c) ? 0.05 : -0.1);
-      if (score < 0.4) continue;
+      const wm = wordMatch(sung, text), lm = lineMatch(lines, text), titled = sungN.includes(' ' + norm(c.title) + ' ');
+      // most of the words, or several whole lines (an edit, a cover, a medley), with the title sung helping
+      const ok = wm >= 0.4 || (lm.n >= 3 && lm.share >= 0.2) || (titled && lm.n >= 2);
+      if (!ok) continue;
+      score = Math.max(wm, 0.3 + lm.share) + (titled ? 0.1 : 0) + (near(c) ? 0.05 : -0.05);
     } else {
       const h = hints.find(h => norm(h.title) === norm(c.title) || (norm(c.title).startsWith(norm(h.title)) && norm(h.title).length >= 5));
       if (!h || !near(c) || (h.artist && norm(h.artist) !== norm(c.artist) && !norm(c.artist).includes(norm(h.artist)))) continue;
@@ -179,4 +225,4 @@ async function findByWords({ lines = [], hints = [], seconds } = {}) {
 }
 const isSpotify = s => /^https:\/\/(open|play)\.spotify\.com\/(intl-[a-z]+\/)?track\/[A-Za-z0-9]+/.test(String(s).trim());
 
-module.exports = { lyrics, setFetch, nameHints, findByWords, wordMatch, hookLines, itunes, bestMatch, odesli, searchLinks, whereToBuy, isSpotify, norm };
+module.exports = { lyrics, setFetch, nameHints, findByWords, wordMatch, lineMatch, hookPhrases, hookLines, itunes, bestMatch, odesli, searchLinks, whereToBuy, isSpotify, norm };

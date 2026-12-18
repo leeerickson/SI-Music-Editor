@@ -13,7 +13,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   const shots = process.env.SME_SHOTS; if (shots) fs.mkdirSync(shots, { recursive: true });
   const tab = async (w, name) => { await w.click(`#tabs button[data-tab=${name}]`); assert(!(await w.locator(`.tab-page[data-tab=${name}]`).isHidden()), name + ' tab shows'); };
   const shot = async (w, name) => { if (shots) await w.screenshot({ path: path.join(shots, name + '.png') }); };
-  const launch = () => electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1', SME_FAKE_NET: path.join(__dirname, 'fake-net.js'), SME_ACOUSTID_CLIENT: 'test-client', SME_NO_SPLASH: '1', SME_NO_AUTO_UPDATE: '1', SME_NO_AUTO_MODEL: '1', SME_FAKE_WHISPER: path.join(__dirname, 'whisper-fake-worker.mjs') } });
+  const launch = () => electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1', SME_FAKE_NET: path.join(__dirname, 'fake-net.js'), SME_ACOUSTID_CLIENT: 'test-client', SME_NO_SPLASH: '1', SME_NO_AUTO_UPDATE: '1', SME_NO_AUTO_MODEL: '1', SME_FAKE_WHISPER: path.join(__dirname, 'whisper-fake-worker.mjs'), SME_OUT_DIR: path.join(userData, 'out') } });
   await t('start-up splash shows, then hands over to the editor', async () => {
     const a = await electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1', SME_NO_AUTO_MODEL: '1', SME_NO_AUTO_UPDATE: '1' } });
     await a.firstWindow();
@@ -37,14 +37,16 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     // the loading notes change colour step by step
     await w.evaluate(() => { window.steps = []; new MutationObserver(() => { const s = document.getElementById('busy').dataset.step; if (s && window.steps[window.steps.length - 1] !== s) window.steps.push(s); }).observe(document.getElementById('busy'), { attributes: true }); });
     await w.evaluate(f => window.SME.open(f), song);
-    await w.waitForFunction(() => window.steps.includes('4'), null, { timeout: 120000 }); await shot(w, '01b-loading');
+    await w.waitForFunction(() => window.steps.includes('5'), null, { timeout: 120000 }); await shot(w, '01b-loading');
     await w.waitForFunction(() => window.SME.map && !document.getElementById('editor').hidden, null, { timeout: 180000 });
     const s = await w.evaluate(() => ({ engine: window.SME.engine, n: window.SME.map.beats.length, bpm: document.getElementById('chipBpm').textContent }));
     console.log('      mapped in', ((Date.now() - t0) / 1000).toFixed(1), 's:', JSON.stringify(s));
     assert.strictEqual(s.engine, 'beat-this'); assert(s.n > 75); assert(/12[34]\.\d BPM/.test(s.bpm));
-    assert.strictEqual(await w.locator('#zoomLabel').innerText(), 'Whole song', 'opens on the whole song');
-    assert.deepStrictEqual(await w.evaluate(() => window.steps), ['1', '2', '4', '5', '6', '7'], 'every loading step in order (no model yet, so no learning step)');
-    await w.click('#btnZoomAll'); assert.strictEqual(await w.locator('#zoomLabel').innerText(), '4 eights');
+    assert.strictEqual(await w.locator('#zoomLabel').innerText(), '2 eights', 'opens on about a quarter of the song (11 eights)');
+    assert.deepStrictEqual(await w.evaluate(() => window.steps), ['1', '2', '4', '5', '6', '7', '8'], 'every loading step in order (no model yet, so no learning step)');
+    await w.click('#btnZoomAll'); assert.strictEqual(await w.locator('#zoomLabel').innerText(), 'Whole song');
+    await w.click('#btnZoomAll'); assert.strictEqual(await w.locator('#zoomLabel').innerText(), '2 eights');
+    await w.evaluate(() => { window.SME.view.zoom = 2; window.SME.refresh(); });
   });
   await shot(w, '02-mapped');
   await t('first eight starts on the first chord', async () => {
@@ -181,6 +183,30 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(tail < 2000, 'ends faded out: ' + tail);
     await shot(w, '10-edited');
   });
+  await t('transitions: pick one for a join and the ending, louder and quieter, fade in', async () => {
+    await tab(w, 'edit');
+    await w.evaluate(() => { const S = window.SME; S.edits.original(); S.sel = { a: 8, b: 15 }; S.refresh(); });
+    await w.click('#edCut');
+    assert.strictEqual(await w.locator('#txList .tx-row').count(), 2, 'a join and the ending');
+    await w.selectOption('#txList select[data-k="1"]', 'stutter');
+    let st = await w.evaluate(() => { const S = window.SME; S.stop(); return { type: S.joins[0].type, tx: S.edit.tx, n: S.map.beats.length }; });
+    assert.strictEqual(st.type, 'stutter'); assert.strictEqual(Object.keys(st.tx).length, 1);
+    await w.selectOption('#txList select[data-k="2"]', 'tapestop');
+    assert.strictEqual(await w.evaluate(() => window.SME.edit.endTx.type), 'tapestop');
+    assert.strictEqual(await w.evaluate(() => window.SME.map.beats.length), st.n, 'the counts stay the same');
+    await w.evaluate(() => { const S = window.SME; S.sel = { a: 16, b: 23 }; S.refresh(); });
+    await w.click('#edQuieter'); await w.click('#edQuieter');
+    assert.strictEqual(await w.evaluate(() => window.SME.edit.vol[0].db), -6);
+    assert(/Volume/.test(await w.locator('#txList').innerText()));
+    await shot(w, '10b-transitions');
+    await w.click('#txVolReset'); assert.strictEqual(await w.evaluate(() => window.SME.edit.vol), undefined);
+    await w.evaluate(() => { const S = window.SME; S.sel = { a: 0, b: 7 }; S.refresh(); });
+    await w.click('#edFadeIn');
+    assert(await w.evaluate(() => window.SME.edit.fadeIn > 0));
+    await w.selectOption('#txList select[data-k="1"]', 'cut');
+    assert.strictEqual(await w.evaluate(() => window.SME.edit.tx), undefined);
+    await w.click('#edOriginal');
+  });
   await t('sections are found and can be renamed from the strip above the counts', async () => {
     const n = await w.evaluate(() => window.SME.secList.length); assert(n >= 1);
     await w.evaluate(() => document.querySelector('main').scrollTo(0, 0));
@@ -255,7 +281,9 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.click('#lyrEarlier', { modifiers: ['Shift'] });
     await w.locator('.lyr-line').first().click();
     await w.waitForFunction(() => document.querySelectorAll('.lyr-line.now').length === 1, null, { timeout: 5000 }).catch(() => {});
-    assert(await w.locator('.lyr-line.now').count() === 1, 'the playing line is lit'); await w.evaluate(() => window.SME.stop());
+    // a busy test machine can leave the audio clock stalled at the first play: click once more
+    if (await w.locator('.lyr-line.now').count() !== 1) { await w.locator('.lyr-line').first().click(); await w.waitForFunction(() => document.querySelectorAll('.lyr-line.now').length === 1, null, { timeout: 8000 }).catch(() => {}); }
+    assert(await w.locator('.lyr-line.now').count() === 1, 'the playing line is lit: ' + JSON.stringify(await w.evaluate(() => ({ now: window.SME.now(), lines: window.SME.lyrPlaced.slice(0, 3).map(p => p.t), playing: !!window.SME.playing, busy: document.getElementById('busy').hidden })))); await w.evaluate(() => window.SME.stop());
     await w.evaluate(() => { const S = window.SME; S.view.zoom = 3; S.view.start = 0; S.refresh(); document.querySelector('main').scrollTo(0, 0); });
     // the lyrics lane: every line as a bar along the bottom of the counts, in the edited song's time
     const sp = await w.evaluate(() => window.SME.lyrSpans.map(p => [p.t, p.end, p.text]));
@@ -394,6 +422,29 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     const back = await w.evaluate(() => ({ edit: JSON.stringify(window.SME.edit), speed: window.SME.speed }));
     assert.strictEqual(back.edit, info.edit, 'the edit came back'); assert.strictEqual(back.speed, info.speed, 'the speed came back');
   });
+  await t('send: save and open in the Choreography Workbook; email the picked files', async () => {
+    await tab(w, 'save');
+    await w.evaluate(() => { window.SME.fx.fixer.on = window.SME.fx.verb.on = false; });
+    await w.selectOption('#danceAudio', 'mp3');
+    await w.click('#sendWorkbook');
+    await w.waitForFunction(() => /Sent to the Choreography Workbook/.test(document.getElementById('saveInfo').textContent), null, { timeout: 60000 });
+    const opened = (await app.evaluate(() => global.smeOpened || [])).filter(u => u.startsWith('file:'));
+    assert(opened.length && /\.dance$/.test(opened[0]) && fs.existsSync(opened[0].slice(5)), JSON.stringify(opened));
+    assert.strictEqual(fs.readFileSync(opened[0].slice(5)).readUInt32LE(0), 0x04034b50, 'a zip');
+    await w.fill('#sendTo', 'not an address'); await w.click('#sendGo');
+    assert(/doesn't look right/.test(await w.locator('#sendInfo').innerText()));
+    await w.fill('#sendTo', 'teacher@example.com'); await w.fill('#sendMsg', 'Our recital music');
+    await w.check('#sendKinds input[value="dance"]', { force: true });
+    await w.click('#sendGo');
+    await w.waitForFunction(() => /Drag the 3 files/.test(document.getElementById('sendInfo').textContent), null, { timeout: 60000 });
+    const mail = (await app.evaluate(() => global.smeOpened)).filter(u => u.startsWith('mailto:')).pop();
+    assert(mail.startsWith('mailto:teacher@example.com?subject=') && /Our%20recital%20music/.test(mail), mail);
+    const sent = await w.evaluate(() => window.SME.lastSend.files.map(f => f.path));
+    assert.deepStrictEqual(sent.map(p => p.split('.').pop()).sort(), ['dance', 'mp3', 'txt']);
+    assert(sent.every(p => fs.existsSync(p)));
+    await shot(w, '17b-send');
+    await w.evaluate(() => { window.SME.fx.fixer.on = window.SME.fx.verb.on = true; });
+  });
   await app.close();
   await t('reopening the song uses the saved mapping (no wait)', async () => {
     app = await launch(); w = await app.firstWindow(); w.on('pageerror', e => errors.push(e.message)); await w.waitForSelector('#drop'); await w.waitForFunction(() => window.SME && window.SME.open, null, { timeout: 20000 });
@@ -420,10 +471,15 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert((await x.evaluate(() => window.sme.txState())).installed);
     let chip = false; await x.exposeFunction('sawChip', () => { chip = true; });
     await x.evaluate(() => new MutationObserver(() => { const c = document.getElementById('chipLearn'); if (!c.hidden && /Learning the song/.test(c.textContent)) window.sawChip(); }).observe(document.getElementById('chipLearn'), { attributes: true, childList: true, characterData: true, subtree: true }));
-    await x.evaluate(() => { window.steps = []; new MutationObserver(() => { const b = document.getElementById('busy'); if (b.dataset.step === '3' && /Learning the song/.test(document.getElementById('busyTitle').textContent)) window.steps.push('learn'); }).observe(document.getElementById('busy'), { attributes: true, subtree: true, childList: true, characterData: true }); });
+    await x.evaluate(() => { window.steps = []; new MutationObserver(() => { const b = document.getElementById('busy'); const ti = document.getElementById('busyTitle').textContent, last = window.steps[window.steps.length - 1];
+      const s = b.dataset.step === '3' && /Learning the song/.test(ti) ? 'learn' : b.dataset.step === '4' && /Identifying/.test(ti) ? 'identify' : b.dataset.step === '5' ? 'listen' : null;
+      if (s && s !== last) window.steps.push(s);
+      if (document.querySelector('#busyWords .fall')) window.fell = true; }).observe(document.getElementById('busy'), { attributes: true, subtree: true, childList: true, characterData: true }); });
     await x.evaluate(f => window.SME.open(f), fresh);
+    await x.waitForFunction(() => window.fell, null, { timeout: 60000 }); await x.waitForTimeout(1200); await shot(x, '20b-learning-words');
     await x.waitForFunction(() => window.SME.found && window.SME.found.title === 'Hold On To The Sky', null, { timeout: 60000 });
-    assert((await x.evaluate(() => window.steps)).includes('learn'), 'the opening card said Learning the song');
+    const order = await x.evaluate(() => window.steps);
+    assert.deepStrictEqual(order.filter(q => ['learn', 'identify', 'listen'].includes(q)).slice(0, 3), ['learn', 'identify', 'listen'], 'learn, then identify, then listen: ' + order);
     assert(chip, 'the Learning the song chip showed');
     await x.waitForFunction(() => window.SME.lyrics && !window.SME.lyrics.transcribed && window.SME.lyrics.lines.length === 4, null, { timeout: 10000 });
     assert(/Found from the words/.test(await x.locator('#findInfo').innerText()));

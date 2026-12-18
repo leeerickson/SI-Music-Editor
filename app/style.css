@@ -347,3 +347,101 @@ main:has(#busy:not([hidden])) #empty{visibility:hidden}
 .speed-reset svg{width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round}
 .speed-reset:hover:not(:disabled){border-color:#F5D76E; color:#F5D76E}
 .speed-reset:disabled{opacity:.35; cursor:default}
+
+/* transitions at each join (0.23) */
+.tx-list{margin-top:10px; border-top:1px solid var(--line); padding-top:8px; display:grid; gap:5px}
+.tx-list h4{margin:0 0 2px; font-size:12px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--muted)}
+.tx-row{display:grid; grid-template-columns:64px 150px 1fr auto; align-items:center; gap:10px; font-size:12.5px}
+.tx-row b{color:var(--ink)}
+.tx-row select{background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:4px 6px; font-size:12.5px}
+.tx-row .muted{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.tx-row .tx-wide{grid-column:span 2}
+
+/* the loading screen covers the whole window: moving sound waves, and the words falling as the song is learned (0.23) */
+.busy{position:fixed; inset:0; z-index:40; background:radial-gradient(ellipse at 50% 40%, #1A1F30 0%, #0E1119 60%, #090B11 100%); overflow:hidden}
+.busy-bg{position:absolute; inset:0; width:100%; height:100%; pointer-events:none}
+.busy-words{position:absolute; inset:0; pointer-events:none; overflow:hidden}
+.busy-words .fall{position:absolute; top:-60px; font-family:var(--f-display); font-weight:700; color:var(--tape); white-space:nowrap;
+  text-shadow:0 0 18px color-mix(in srgb, var(--tape) 55%, transparent); opacity:0; animation:wordfall 8s cubic-bezier(.35,.1,.6,1) forwards}
+@keyframes wordfall{
+  0%{transform:translate(0,0) rotate(0); opacity:0}
+  10%{opacity:.95}
+  75%{opacity:.75}
+  100%{transform:translate(var(--drift),calc(100vh + 80px)) rotate(var(--spin)); opacity:0}
+}
+.busy-card{position:relative; z-index:1; padding:26px 28px 22px; border-radius:18px; background:rgba(22,26,37,.72); border:1px solid var(--line);
+  backdrop-filter:blur(10px); box-shadow:0 20px 60px rgba(0,0,0,.45), 0 0 40px color-mix(in srgb, var(--step) 18%, transparent)}
+@media (prefers-reduced-motion: reduce){ .busy-words .fall{animation-duration:0s} }
+.busy[data-step="8"] .busy-card{--step:var(--tape-2)}
+.busy-steps li:nth-child(6).done{box-shadow:inset 3px 0 0 var(--tape-6)} .busy-steps li:nth-child(7).done{box-shadow:inset 3px 0 0 var(--tape-1)} .busy-steps li:nth-child(8).done{box-shadow:inset 3px 0 0 var(--tape-2)}
+
+.busy-words .fall.fact{font-family:var(--f-mono); font-weight:600; font-size:14px; padding:5px 12px; border-radius:99px; color:var(--ink);
+  background:color-mix(in srgb, var(--tape) 22%, rgba(14,17,25,.8)); border:1px solid color-mix(in srgb, var(--tape) 60%, transparent); text-shadow:none;
+  box-shadow:0 0 16px color-mix(in srgb, var(--tape) 30%, transparent)}
+
+.brand-ver{align-self:center; margin-left:8px; padding:2px 7px; border-radius:99px; border:1px solid var(--line); background:var(--surface-2); color:var(--muted); font-size:11px; letter-spacing:.02em}
+
+/* ---- the Sound tab: a live spectrum with the signal path, and rack-style modules (0.23) ---- */
+#fxFixer{--mod:var(--tape-3)} #fxVerb{--mod:var(--tape-6)}
+.fx-scope{position:relative; height:190px; margin-bottom:14px; border:1px solid var(--line); border-radius:12px; overflow:hidden;
+  background:radial-gradient(ellipse at 50% 120%, rgba(154,107,247,.16), transparent 60%), linear-gradient(180deg,#0B0E16,#121624)}
+.fx-scope canvas{position:absolute; inset:0; width:100%; height:100%}
+.fx-scope::after{content:""; position:absolute; inset:0; pointer-events:none; background:repeating-linear-gradient(0deg, rgba(255,255,255,.018) 0 1px, transparent 1px 3px)}
+.fx-chain{position:absolute; top:10px; left:12px; display:flex; align-items:center; gap:0; z-index:1}
+.fx-chain .ch-node{font-size:11px; font-weight:600; letter-spacing:.04em; padding:3px 9px; border-radius:99px; border:1px solid var(--line); background:rgba(14,17,25,.8); color:var(--muted)}
+.fx-chain .ch-node.on{color:#fff}
+.fx-chain .ch-fixer.on{border-color:var(--tape-3); box-shadow:0 0 12px color-mix(in srgb, var(--tape-3) 45%, transparent)}
+.fx-chain .ch-verb.on{border-color:var(--tape-6); box-shadow:0 0 12px color-mix(in srgb, var(--tape-6) 45%, transparent)}
+.fx-chain i{width:26px; height:2px; background:var(--line); position:relative; overflow:hidden}
+.fx-chain.live i::after{content:""; position:absolute; top:0; left:-8px; width:8px; height:2px; background:#E9ECF5; box-shadow:0 0 6px #fff; animation:flow .9s linear infinite}
+@keyframes flow{to{left:26px}}
+.fx-scope-legend{position:absolute; top:12px; right:14px; display:flex; gap:14px; align-items:center; font-size:11px; z-index:1}
+.fx-scope-legend span::before{content:""; display:inline-block; width:16px; height:0; margin-right:6px; vertical-align:middle}
+.fx-scope-legend .lg-before::before{border-top:1.5px dashed rgba(233,236,245,.6)}
+.fx-scope-legend .lg-after::before{border-top:2px solid var(--tape-6); box-shadow:0 0 6px var(--tape-6)}
+.fx-scope-legend .muted::before{display:none}
+.fx-card{position:relative; border-radius:12px; padding:14px 16px 12px 20px; border:1px solid var(--line);
+  background:linear-gradient(180deg, color-mix(in srgb, var(--mod) 9%, var(--surface)) 0%, var(--surface) 70%); transition:box-shadow .3s, border-color .3s}
+.fx-card::before{content:""; position:absolute; left:0; top:10px; bottom:10px; width:4px; border-radius:0 4px 4px 0; background:var(--mod); opacity:.35; transition:opacity .3s, box-shadow .3s}
+.fx-card:not(.off){border-color:color-mix(in srgb, var(--mod) 40%, var(--line)); box-shadow:0 0 0 1px color-mix(in srgb, var(--mod) 10%, transparent), 0 10px 30px -12px color-mix(in srgb, var(--mod) 45%, transparent)}
+.fx-card:not(.off)::before{opacity:1; box-shadow:0 0 12px var(--mod)}
+.fx-card .toggle span{font-family:var(--f-display); font-weight:700; letter-spacing:.02em}
+.fx-card .toggle span::before{content:""; width:8px; height:8px; border-radius:50%; background:#3a4157; box-shadow:inset 0 0 2px #000; transition:all .2s}
+.fx-card .toggle input:checked + span{border-color:var(--mod); background:color-mix(in srgb, var(--mod) 16%, transparent); box-shadow:0 0 14px color-mix(in srgb, var(--mod) 30%, transparent)}
+.fx-card .toggle input:checked + span::before{background:var(--mod); box-shadow:0 0 8px var(--mod), 0 0 2px #fff}
+.fx-card .fx-top select{background:#0A0D14; border-color:color-mix(in srgb, var(--mod) 30%, var(--line)); color:color-mix(in srgb, var(--mod) 55%, #fff);
+  font-family:var(--f-mono); font-size:12.5px; letter-spacing:.03em; padding:6px 10px; box-shadow:inset 0 0 12px rgba(0,0,0,.6)}
+.fx-card .fx-pdesc{font-style:italic}
+.fx-card .fx-row h4{color:color-mix(in srgb, var(--mod) 60%, var(--muted))}
+.fx-card .fx-sl > span{color:var(--ink)}
+.fx-card .fx-sl output{font-family:var(--f-mono); color:color-mix(in srgb, var(--mod) 50%, #fff); background:#0A0D14; border-radius:5px; padding:2px 6px; box-shadow:inset 0 0 6px rgba(0,0,0,.7)}
+/* faders: a dark slot filled with the module's colour up to the value, and a glowing cap */
+.fx-card input[type=range]{-webkit-appearance:none; appearance:none; height:22px; background:transparent; cursor:pointer; --p:50%}
+.fx-card input[type=range]::-webkit-slider-runnable-track{height:6px; border-radius:3px; box-shadow:inset 0 1px 2px rgba(0,0,0,.8);
+  background:linear-gradient(90deg, color-mix(in srgb, var(--mod) 55%, transparent), var(--mod)) 0/var(--p) 100% no-repeat, #0A0D14}
+.fx-card input[type=range]::-webkit-slider-thumb{-webkit-appearance:none; width:14px; height:18px; margin-top:-6px; border-radius:4px; border:1px solid rgba(255,255,255,.35);
+  background:linear-gradient(180deg,#F4F6FB,#A9B0C4); box-shadow:0 0 0 2px rgba(0,0,0,.35), 0 0 10px color-mix(in srgb, var(--mod) 70%, transparent)}
+.fx-card input[type=range]:hover::-webkit-slider-thumb{box-shadow:0 0 0 2px rgba(0,0,0,.35), 0 0 16px var(--mod)}
+.fx-card.off input[type=range]::-webkit-slider-runnable-track{background:linear-gradient(90deg,#3a4157,#4a5270) 0/var(--p) 100% no-repeat, #0A0D14}
+.fx-card .seg button.on{background:color-mix(in srgb, var(--mod) 22%, transparent)}
+.fx-band{background:rgba(10,13,20,.5)}
+.fx-card .fx-sl output:empty{visibility:hidden}
+.fx-card .fx-sl select{background:#0A0D14; border-color:color-mix(in srgb, var(--mod) 30%, var(--line)); color:color-mix(in srgb, var(--mod) 55%, #fff); font-family:var(--f-mono); padding:4px 8px}
+
+/* send to the Workbook, send by email (0.23) */
+.save-card.workbook{border-color:color-mix(in srgb, var(--tape-2) 45%, var(--line)); background:linear-gradient(180deg, color-mix(in srgb, var(--tape-2) 10%, var(--surface-2)), var(--surface-2))}
+.save-card.workbook .save-title svg{color:var(--tape-2)}
+.send-box{margin-top:14px; border:1px solid var(--line); border-radius:10px; padding:12px 14px; background:var(--surface-2); display:grid; gap:10px}
+.send-head{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+.send-head svg{width:18px; height:18px; color:var(--tape-3)}
+.send-kinds{display:flex; flex-wrap:wrap; gap:6px}
+.send-kinds label{cursor:pointer}
+.send-kinds input{position:absolute; opacity:0; pointer-events:none}
+.send-kinds span{display:inline-block; padding:5px 12px; border:1px solid var(--line); border-radius:99px; font-size:12.5px; color:var(--muted); transition:all .15s}
+.send-kinds input:checked + span{color:#fff; border-color:var(--tape-3); background:color-mix(in srgb, var(--tape-3) 18%, transparent)}
+.send-kinds input:focus-visible + span{outline:2px solid var(--accent); outline-offset:2px}
+.send-kinds .sub span{font-size:11.5px; border-style:dashed}
+.send-row{display:grid; grid-template-columns:minmax(220px,1fr) minmax(220px,1.4fr) auto; gap:8px}
+.send-row input{background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font:inherit; font-size:13px}
+.send-info:empty{display:none}
+.send-info{font-size:12.5px; line-height:1.5}

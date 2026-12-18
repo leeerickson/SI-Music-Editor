@@ -40,12 +40,16 @@
   const WORKLET = new URL('js/si-module-worklet.js', location.href).href;
   let fxMods = null, fxLive = null, fxReady = null, fxError = '';
   const fxModules = () => fxMods || (fxMods = Effects.load(async f => new Uint8Array(await api.fxModule(f))));
+  let anPre = null, anPost = null;
   let ctx = null, src = null, musicGain = null, clickGain = null, playAt = 0, playFrom = 0, playing = false, clickTimer = 0, nextClick = 0;
   const clicks = {};
   function audio() {
     if (ctx) return ctx;
     ctx = new AudioContext({ latencyHint: 'interactive' });
     musicGain = ctx.createGain(); musicGain.gain.value = +$('musicVol').value; musicGain.connect(ctx.destination);
+    // the Sound tab's live picture: the song before the effects, and what is heard after them
+    anPre = ctx.createAnalyser(); anPost = ctx.createAnalyser(); anPre.fftSize = anPost.fftSize = 4096; anPre.smoothingTimeConstant = anPost.smoothingTimeConstant = 0.8;
+    musicGain.connect(anPost);
     clickGain = ctx.createGain(); clickGain.gain.value = +$('clickVol').value; clickGain.connect(ctx.destination);
     const make = (f, len, amp) => {
       const n = Math.round(ctx.sampleRate * len), b = ctx.createBuffer(1, n, ctx.sampleRate), d = b.getChannelData(0);
@@ -53,7 +57,7 @@
       return b;
     };
     clicks.one = make(1760, 0.09, 0.9); clicks.five = make(1320, 0.07, 0.6); clicks.beat = make(990, 0.05, 0.45);
-    fxReady = fxModules().then(m => Effects.chain(ctx, m, S.fx, WORKLET)).then(c => { fxLive = c; c.output.connect(musicGain); c.apply(S.fx); return c; })
+    fxReady = fxModules().then(m => Effects.chain(ctx, m, S.fx, WORKLET)).then(c => { fxLive = c; c.output.connect(musicGain); c.input.connect(anPre); c.apply(S.fx); return c; })
       .catch(e => { fxError = e.message; fxShow(); return null; });
     return ctx;
   }
@@ -149,7 +153,9 @@
       const srcCh = []; for (let c = 0; c < src.numberOfChannels; c++) srcCh.push(src.getChannelData(c));
       // the first check: errors, phase and level, fixed before anything listens to the song
       showBusy('Reviewing and fixing audio', 0.6, 'Checking for errors, phase and level'); await painted();
+      busyFacts([fmt(src.duration, 0), `${(src.sampleRate / 1000).toFixed(src.sampleRate % 1000 ? 1 : 0)} kHz`, src.numberOfChannels === 1 ? 'Mono' : 'Stereo', f.tags && f.tags.artist, f.tags && f.tags.title]);
       const fixed = AudioFix.fix(srcCh, src.sampleRate, { peak: 0.98 });
+      busyFacts(fixed.notes.length ? fixed.notes.map(n => n[0].toUpperCase() + n.slice(1)) : ['No errors found']);
       showBusy('Reviewing and fixing audio', 1, fixed.notes[0] ? fixed.notes[0][0].toUpperCase() + fixed.notes[0].slice(1) : 'Done'); await painted();
       S.song = { name: f.name, path: f.path, hash: f.hash, tags: f.tags || {}, fixed, src, srcCh, buffer: src, duration: src.duration };
       S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); findInfo(''); S.fx = Effects.tidy(null); S.lyrics = null; S.lyrPlaced = []; S.speed = 1; S.secAuto = 0;
@@ -165,26 +171,42 @@
         if (cached.lyrics) S.lyrics = cached.lyrics;
         if (cached.speed > 0) S.speed = cached.speed;
       }
-      // find the song from its file (tags, name) while the beats are mapped; its words come once it's learned
-      S.findP = S.found ? null : findSong(true).catch(e => findInfo(`<b>Couldn't look it up:</b> ${esc(e.message || e)}`));
+      const lookErr = e => findInfo(`<b>Couldn't look it up:</b> ${esc(e.message || e)}`);
+      // a file whose tags name the song is looked up first, quietly: its timed lyrics make learning it unnecessary
+      const tg = S.song.tags, named = tg.title && tg.artist && !/^track\s*\d+$/i.test(tg.title);
+      if (!S.found && named) await findSong(true).catch(lookErr);
       // learn the song (its words) on the opening card, when the model is here and the song has no timed lyrics yet
-      if (S.findP) { try { await S.findP; } catch (_) {} }
       if (needsWords() && !(S.lyrics && (S.lyrics.transcribed || S.lyrics.learned)) && (await api.txState()).installed) {
         showBusy('Learning the song', 0, 'Getting it ready'); $('busySkip').hidden = false;
         await transcribe(true, (text, f) => showBusy('Learning the song', f, text));
         $('busySkip').hidden = true;
       }
+      // then identify it: from the name in the file, or from the words just learned
+      if (!S.found) {
+        const words = S.lyrics && S.lyrics.transcribed;
+        showBusy('Identifying the song', 0.3, words ? 'From the words sung in it' : 'From the name of the file'); await painted();
+        await Promise.race([findSong(true).catch(lookErr), new Promise(r => setTimeout(r, 20000))]);
+      }
+      if (S.found && S.found.title) busyFacts([S.found.title, S.found.artist, S.found.album]);
+      showBusy('Identifying the song', 1, S.found && S.found.title ? `${S.found.title}${S.found.artist ? ' by ' + S.found.artist : ''}` : 'Not found: you can look it up on the Song and lyrics tab');
+      await painted();
       if (!(cached && cached.version === CACHE_VERSION && cached.map)) await analyse();
+      { const tm = Counts.tempo(S.srcMap), P = S.srcMap.meter === 3 ? 6 : 8;
+        busyFacts([`${tm.bpm.toFixed(1)} BPM`, S.srcMap.meter === 3 ? '3/4' : '4/4', `${S.srcMap.beats.length} beats`, `${Math.floor(S.srcMap.beats.length / P)} ${P === 6 ? 'sixes' : 'eights'}`]); }
       S.undo = []; S.redo = []; S.pick = -1; S.sel = null; playFrom = 0;
       S.opening = false;
       showBusy('Getting the song ready', 1, 'Finding the chords, the key and the sections'); await painted();
       rebuild();
+      { const ch = []; let prev = -2; for (const c of S.chords || []) { if (c >= 0 && c !== prev) ch.push(Theory.name(c)); prev = c; if (ch.length >= 4) break; }
+        busyFacts([S.keys && S.keys.song >= 0 ? Keys.keyName(S.keys.song) : '', ...ch, ...[...new Set((S.secList || []).map(x => x.label.replace(/\s*\d+$/, '')))].slice(0, 4)]);
+        await new Promise(r => setTimeout(r, 900)); }
       // lyrics that arrived while the beats were mapped help name the sections
       if (lyricsWhileOpening && S.secAuto && S.lyrics && S.lyrics.lines && S.lyrics.lines.length) { S.sections = autoSections(); S.secList = Sections.list(S.srcMap, S.sections); }
       save();
-      // open on the whole song; Ctrl 0 (or Whole song) zooms in to where the counts start
-      if (isFinite(ZOOMS[S.view.zoom])) zoomBefore = S.view.zoom;
-      S.view.zoom = ZOOMS.length - 1; S.view.start = 0;
+      // open showing about a quarter of the song, from the start (Lee): the zoom whose eights come nearest 25% of the song
+      { const P = S.map.meter === 3 ? 6 : 8, quarter = Math.max(1, S.map.beats.length / P / 4);
+        let z = 0; ZOOMS.forEach((e, i) => { if (isFinite(e) && Math.abs(Math.log(e / quarter)) < Math.abs(Math.log(ZOOMS[z] / quarter))) z = i; });
+        S.view.zoom = z; zoomBefore = z; S.view.start = 0; }
       showEditor(); showFound(); fxApply(false); showLyrics(); showSpeed(); showTab('counts');
       showFixed();
       learnSong();
@@ -240,12 +262,12 @@
     S.ending = endingOf(S.edit);
     const d = Edit.deriveMap(S.srcMap, S.edit, S.song.src.duration);
     S.map = d.map; S.srcIndex = d.srcIndex;
-    const key = JSON.stringify(S.edit);
+    const carry = singingJoins(S.edit), key = JSON.stringify(S.edit) + carry.join();
     if (key !== renderedFor) {
       renderedFor = key;
       if (Edit.isWhole(S.edit, S.song.src.duration)) { S.song.buffer = S.song.src; S.song.rendered = S.song.srcCh; S.joins = []; }
       else {
-        const t = Counts.tempo(S.srcMap), r = Edit.render(S.song.srcCh, S.song.src.sampleRate, S.edit, t.bpm ? 60 / t.bpm : 0.5);
+        const t = Counts.tempo(S.srcMap), r = Edit.render(S.song.srcCh, S.song.src.sampleRate, S.edit, t.bpm ? 60 / t.bpm : 0.5, { carry });
         const b = audio().createBuffer(r.channels.length, r.channels[0].length, S.song.src.sampleRate);
         r.channels.forEach((c, i) => b.copyToChannel(c, i));
         S.song.buffer = b; S.song.rendered = r.channels; S.joins = r.joins;
@@ -255,6 +277,13 @@
     }
     placeLyrics(); if (S.lyrics) showLyrics();
     if (S.pick >= S.map.beats.length) S.pick = -1;
+  }
+
+  /** For each join: does singing carry over the cut (a line is still being sung where the first part stops, or the next
+   *  part starts in the middle of one)? Those clean cuts become a short dissolve. */
+  function singingJoins(edit) {
+    const L = S.lyrics && S.lyrics.lines && S.lyrics.lines.length ? S.lyrics.lines : null, sh = (S.lyrics && S.lyrics.shift) || 0;
+    return edit.segs.slice(1).map((s, q) => !!L && (Lyrics.singingAt(L, edit.segs[q].t1, sh) || Lyrics.singingAt(L, s.t0, sh)));
   }
 
   function buildPeaks() {
@@ -269,17 +298,88 @@
   }
 
   // ---------- UI state ----------
-  function showBusy(title, p, stage) { $('busy').hidden = false; $('busyTitle').textContent = title; $('busyFill').style.width = (p * 100).toFixed(1) + '%'; $('busyStage').textContent = stage; busyStep(title, stage); }
-  /** Which step a song is on while it loads (1 open, 2 review and fix the audio, 3 learn the song, 4 listen, 5 beats, 6 counts, 7 chords and sections): the dancing
+  function showBusy(title, p, stage) { if ($('busy').hidden) busyBg(true); $('busy').hidden = false; $('busyTitle').textContent = title; $('busyFill').style.width = (p * 100).toFixed(1) + '%'; $('busyStage').textContent = stage; busyStep(title, stage); }
+  /** Which step a song is on while it loads (1 open, 2 review and fix the audio, 3 learn the song, 4 identify it, 5 listen, 6 beats, 7 counts, 8 chords and sections): the dancing
    *  notes and the bar take that step's colour, and the steps below light up as they pass. */
   function busyStep(title, stage) {
     const t = `${title} ${stage}`;
-    const n = /chord|section|ready/i.test(t) ? 7 : /count|done/i.test(stage) ? 6 : /beats/i.test(stage) ? 5 : /learning/i.test(title) ? 3 : /listen/i.test(t) ? 4 : /review|fixing/i.test(title) ? 2 : 1;
+    const n = /chord|section|ready/i.test(t) ? 8 : /identif/i.test(title) ? 4 : /count|done/i.test(stage) ? 7 : /beats/i.test(stage) ? 6 : /learning/i.test(title) ? 3 : /listen/i.test(t) ? 5 : /review|fixing/i.test(title) ? 2 : 1;
     $('busy').dataset.step = n;
     [...$('busySteps').children].forEach((li, i) => { li.className = i + 1 < n ? 'done' : i + 1 === n ? 'now' : ''; });
   }
   const painted = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));
-  function hideBusy() { $('busy').hidden = true; }
+  function hideBusy() { $('busy').hidden = true; busyBg(false); }
+  /** The loading screen's moving background: sound waves in the step's colour drifting across the whole window. */
+  let bgRun = 0;
+  function busyBg(on) {
+    const cvb = $('busyBg'); bgRun++;
+    if (!on) { $('busyWords').textContent = ''; return; }
+    const run = bgRun, g = cvb.getContext('2d'), css = getComputedStyle(document.documentElement);
+    const tape = [1, 2, 3, 4, 5, 6].map(i => css.getPropertyValue(`--tape-${i}`).trim() || '#9A6BF7');
+    let last = 0;
+    const frame = now => {
+      if (run !== bgRun) return;
+      requestAnimationFrame(frame);
+      if (now - last < 33) return;   // about 30 frames a second is plenty, and leaves the computer free for the work
+      last = now;
+      const d = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+      if (cvb.width !== Math.round(W * d) || cvb.height !== Math.round(H * d)) { cvb.width = Math.round(W * d); cvb.height = Math.round(H * d); }
+      g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H);
+      const t = now / 1000, step = +($('busy').dataset.step || 1), col = tape[(step - 1) % 6];
+      // five ribbons of sound, one in the step's colour, the others in the family colours, softly glowing
+      g.globalCompositeOperation = 'lighter';
+      for (let r = 0; r < 5; r++) {
+        const c = r === 0 ? col : tape[(step + r) % 6], y0 = H * (0.3 + 0.1 * r), amp = H * (0.05 + 0.025 * Math.sin(t * 0.4 + r));
+        g.strokeStyle = c; g.globalAlpha = r === 0 ? 0.55 : 0.16; g.lineWidth = r === 0 ? 2.2 : 1.4;
+        g.shadowColor = c; g.shadowBlur = r === 0 ? 18 : 8;
+        g.beginPath();
+        for (let x = 0; x <= W; x += 6) {
+          const u = x / W, env = Math.sin(Math.PI * u);
+          const y = y0 + env * amp * (Math.sin(u * (7 + r) + t * (1.1 + 0.2 * r)) + 0.45 * Math.sin(u * (23 + 3 * r) - t * 2.3) * Math.sin(t * 0.7 + r));
+          x ? g.lineTo(x, y) : g.moveTo(x, y);
+        }
+        g.stroke();
+      }
+      // a slow beat pulse of bars along the bottom
+      g.shadowBlur = 0; g.globalAlpha = 0.22; g.fillStyle = col;
+      const n = 48, bw = W / n;
+      for (let i = 0; i < n; i++) { const h = H * 0.08 * (0.3 + 0.7 * Math.abs(Math.sin(i * 0.7 + t * 2.1) * Math.sin(i * 0.23 - t * 0.9))); g.fillRect(i * bw + 2, H - h, bw - 4, h); }
+      g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+    };
+    requestAnimationFrame(frame);
+  }
+  /** Things the app learns about the song, or does to it, fall down the loading screen too (as tags, not words). */
+  function busyFact(text) {
+    if (!text || $('busy').hidden) return;
+    wordQ = wordQ.then(async () => {
+      if ($('busy').hidden) return;
+      const box = $('busyWords'); if (box.childElementCount > 70) box.firstElementChild.remove();
+      const el = document.createElement('span');
+      el.className = 'fall fact'; el.textContent = text;
+      el.style.cssText = `left:${(4 + Math.random() * 72).toFixed(1)}%;--tape:var(--tape-${1 + Math.floor(Math.random() * 6)});--spin:${(Math.random() * 10 - 5).toFixed(1)}deg;--drift:${(Math.random() * 40 - 20).toFixed(0)}px;animation-duration:${(7 + Math.random() * 3).toFixed(1)}s`;
+      el.onanimationend = () => el.remove();
+      box.appendChild(el);
+      await new Promise(r => setTimeout(r, 260));
+    });
+  }
+  const busyFacts = list => list.filter(Boolean).forEach(busyFact);
+  /** Words the model hears fall down the loading screen as it writes them. */
+  let wordQ = Promise.resolve();
+  function busyWords(text) {
+    const box = $('busyWords'), words = String(text).replace(/[♪]/g, '').split(/\s+/).filter(w => /\w/.test(w));
+    wordQ = wordQ.then(async () => {
+      for (const w of words) {
+        if ($('busy').hidden) return;
+        if (box.childElementCount > 70) box.firstElementChild.remove();
+        const el = document.createElement('span'), size = 16 + Math.random() * 26;
+        el.className = 'fall'; el.textContent = w;
+        el.style.cssText = `left:${(4 + Math.random() * 88).toFixed(1)}%;font-size:${size.toFixed(0)}px;--tape:var(--tape-${1 + Math.floor(Math.random() * 6)});--spin:${(Math.random() * 24 - 12).toFixed(1)}deg;--drift:${(Math.random() * 80 - 40).toFixed(0)}px;animation-duration:${(6 + Math.random() * 5).toFixed(1)}s`;
+        el.onanimationend = () => el.remove();
+        box.appendChild(el);
+        await new Promise(r => setTimeout(r, 140));
+      }
+    });
+  }
   api.onProgress((p, stage) => { if (!$('busy').hidden) { $('busyFill').style.width = (p * 100).toFixed(1) + '%'; $('busyStage').textContent = stage; busyStep($('busyTitle').textContent, stage); } });
   function alertNote(text) { const n = $('note'); n.textContent = text; n.hidden = !text; if (text && $('editor').hidden) { $('empty').hidden = true; $('editor').hidden = false; } }
 
@@ -298,10 +398,11 @@
     const nj = S.joins.length;
     const bad = S.checks.filter(c => c.clash || c.jump), weak = (S.theory || []).filter(weakJoin);
     $('joinInfo').innerHTML = (!edited ? 'No edits yet. The original song file is never changed.'
-      : !nj ? '<b>A fade-out ending.</b>' : `<b>${nj} join${nj === 1 ? '' : 's'}</b>${S.edit.fadeOut ? ' and a fade-out ending' : ''}. Each join is on the beat, just before the drum hit.`
+      : !nj ? (S.edit.fadeOut ? '<b>A fade-out ending.</b>' : '<b>The whole song,</b> with your changes below.') : `<b>${nj} join${nj === 1 ? '' : 's'}</b>${S.edit.fadeOut ? ' and a fade-out ending' : ''}. Each join is on the beat, just before the drum hit${S.joins.some(j => j.auto) ? ', with a short dissolve where singing carries over' : ''}.`
         + (bad.length ? bad.slice(0, 2).map(c => `<span class="join-warn">${warnText(c)}</span>`).join('') : nj ? ' The keys and the tempo match at every join.' : ''))
       + theoryHtml();
     $('edTry').hidden = !bad.length && !weak.length;
+    showTransitions(edited);
     showFit();
     $('edHear').disabled = !nj; $('edOriginal').disabled = !edited;
     $('undoLabel').textContent = S.undo.length ? 'Undo: ' + S.undo[S.undo.length - 1].label : '';
@@ -320,7 +421,7 @@
     $('btnUndo').disabled = !S.undo.length; $('btnRedo').disabled = !S.redo.length;
     $('btnUndo').title = S.undo.length ? `Undo ${S.undo[S.undo.length - 1].label} (Ctrl Z)` : 'Undo (Ctrl Z)';
     $('btnRedo').title = S.redo.length ? `Redo ${S.redo[S.redo.length - 1].label} (Ctrl Y)` : 'Redo (Ctrl Y)';
-    for (const id of ['edCut', 'edMove', 'edRepeat', 'edFade']) $(id).disabled = !S.sel;
+    for (const id of ['edCut', 'edMove', 'edRepeat', 'edFade', 'edFadeIn', 'edLouder', 'edQuieter']) $(id).disabled = !S.sel;
     $('edMove').classList.toggle('lit', S.mode === 'move'); cv.classList.toggle('moving', S.mode === 'move');
     const zw = ZOOMS[S.view.zoom];
     $('zoomLabel').textContent = !isFinite(zw) ? 'Whole song' : `${zw} ${S.lay.P === 6 ? 'six' : 'eight'}${zw > 1 ? 's' : ''}`;
@@ -329,6 +430,35 @@
     selInfo(); draw();
   }
   /** What music theory says about each join (the chords either side, the phrase, the words) and the ending. */
+  /** One row per join (and the ending): how it changes over, with a button to hear it. */
+  function showTransitions(edited) {
+    const box = $('txList'), n = S.edit.segs.length, rows = [];
+    const opts = (cur, end) => Object.entries(Edit.TX).filter(([k]) => !(end && k === 'dissolve'))
+      .map(([k, v]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${end && k === 'cut' ? (S.edit.fadeOut ? 'Fade out' : 'Just end') : v.name}</option>`).join('');
+    S.joins.forEach((j, q) => {
+      const set = Edit.txOf(S.edit, q + 1), cur = set ? set.type : 'cut';
+      rows.push(`<div class="tx-row"><b class="mono">${fmt(j.t, 0)}</b><select data-k="${q + 1}" title="${esc(Edit.TX[cur].tip)}">${opts(cur)}</select>`
+        + `<span class="muted">${j.auto ? 'Dissolve: singing carries over this cut.' : esc(Edit.TX[cur].tip)}.</span>`
+        + `<button class="btn small icon" data-hear="${j.t}" title="Hear this join"><svg><use href="#i-headphones"/></svg></button></div>`);
+    });
+    if (edited || S.edit.endTx) {
+      const cur = S.edit.endTx ? S.edit.endTx.type : 'cut';
+      rows.push(`<div class="tx-row"><b>Ending</b><select data-k="${n}" title="How the song ends">${opts(cur, true)}</select>`
+        + `<span class="muted">${cur === 'cut' ? (S.edit.fadeOut ? 'Fades out over the last counts.' : 'The music stops on the last count.') : esc(Edit.TX[cur].tip) + '.'}</span>`
+        + `<button class="btn small icon" data-hear="${S.song.duration - 0.01}" title="Hear the ending"><svg><use href="#i-headphones"/></svg></button></div>`);
+    }
+    if (S.edit.vol && S.edit.vol.length) rows.push(`<div class="tx-row"><b>Volume</b><span class="muted tx-wide">${S.edit.vol.length} part${S.edit.vol.length > 1 ? 's' : ''} made ${S.edit.vol.every(v => v.db > 0) ? 'louder' : S.edit.vol.every(v => v.db < 0) ? 'quieter' : 'louder or quieter'}.</span><button class="btn small" id="txVolReset">Even them out</button></div>`);
+    box.hidden = !rows.length;
+    box.innerHTML = rows.length ? `<h4>Transitions</h4>${rows.join('')}` : '';
+    box.querySelectorAll('select').forEach(el => el.onchange = () => {
+      const k = +el.dataset.k, type = el.value, end = k >= S.edit.segs.length;
+      applyEdit(e => Edit.setTx(e, k, type), `${Edit.TX[type].name.toLowerCase()} ${end ? 'ending' : 'at the join'}`);
+      const t = end ? S.song.duration : (S.joins[k - 1] || {}).t;
+      if (t != null) play(Math.max(0, t - (end ? 6 : 3)));
+    });
+    box.querySelectorAll('[data-hear]').forEach(el => el.onclick = () => { const t = +el.dataset.hear, end = t >= S.song.duration - 0.05; S.view.start = t - span() / 2; viewClamp(); play(Math.max(0, t - (end ? 6 : 3))); });
+    const vr = $('txVolReset'); if (vr) vr.onclick = () => applyEdit(e => { const c = Edit.cloneEdit(e); delete c.vol; return c; }, 'even out the volume');
+  }
   function theoryHtml() {
     const T = S.theory || [], rows = T.slice(0, 6).map(j => `<li class="${weakJoin(j) ? 'weak' : ''}"><b class="mono">${fmt(j.t, 0)}</b> ${esc(j.text)}.</li>`);
     if (T.length > 6) rows.push(`<li>and ${T.length - 6} more join${T.length - 6 > 1 ? 's' : ''}.</li>`);
@@ -735,11 +865,19 @@
     if (S.song !== song || !txJob) { finished(); return done; }
     const total = Transcribe.chunkCount(src.duration);
     const w = txJob.worker = new Worker(st.fakeWorker || 'js/whisper-worker.mjs', { type: 'module' });
-    const big = new Map();
+    const big = new Map(); let txT0 = 0;
     w.onmessage = ({ data: m }) => {
       if (S.song !== song) { txEnd(); return; }
       if (m.type === 'load') { big.set(m.file, m.progress); const v = [...big.values()], p = Math.round(v.reduce((a, x) => a + x, 0) / v.length); say(`<b>Learning the song…</b> loading the model ${p}%`, `Learning the song… ${p}%`, p / 100 * 0.15); }
-      else if (m.type === 'listen') say(`<b>Learning the song…</b> listening to the singing, part ${Math.min(m.done + 1, m.total)} of ${m.total}<progress max="${m.total}" value="${m.done}"></progress>`, `Learning the song… ${Math.round(m.done / m.total * 100)}%`, 0.15 + 0.85 * m.done / m.total);
+      else if (m.type === 'listen') {
+        // never past 99% (the last part finishes with the words), and a time left once a part or two is done
+        const d = Math.min(m.done, m.total), f = Math.min(0.99, d / m.total);
+        if (!d || !txT0) txT0 = performance.now();
+        const per = d ? (performance.now() - txT0) / d / 1000 : 0, left = per * (m.total - d);
+        const eta = d >= 1 && left > 20 ? `, about ${left < 90 ? Math.round(left / 10) * 10 + ' seconds' : Math.round(left / 60) + ' minute' + (Math.round(left / 60) > 1 ? 's' : '')} left` : '';
+        say(`<b>Learning the song…</b> listening to the singing, part ${Math.min(d + 1, m.total)} of ${m.total}${eta}<progress max="${m.total}" value="${d}"></progress>`, `Learning the song… ${Math.round(f * 100)}%`, 0.15 + 0.85 * f);
+      }
+      else if (m.type === 'words') { if (busy) busyWords(m.text); }
       else if (m.type === 'error') txEnd(`<b>Learning the song stopped:</b> ${esc(m.error)}`);
       else if (m.type === 'done') {
         const lines = Transcribe.lines(m.chunks, src.duration);
@@ -748,7 +886,7 @@
         const f = S.found || {};
         useLyrics({ transcribed: true, artist: f.artist || '', title: f.title || '', lines, shift: 0, duration: src.duration, model: st.model });
         // the words find the song (and its timed lyrics, which then take their place)
-        if (!S.found) findSong(auto);
+        if (!S.found && !busy) findSong(auto);   // while the song opens, the Identifying step does this
       }
     };
     w.onerror = e => txEnd(`<b>The model couldn't start:</b> ${esc(e.message || 'unknown error')}`);
@@ -812,9 +950,9 @@
     } else {
       el.innerHTML = `<span>${esc(label)}</span><input type="range" min="0" max="1000" step="1"><output></output>${ends ? `<div class="ends"><span>${ends[0]}</span><span>${ends[1]}</span></div>` : ''}`;
       const inp = el.querySelector('input'), out = el.querySelector('output');
-      inp.oninput = () => { const v = fromPos(+inp.value); out.textContent = fmtVal(p, v); set(v); };
+      inp.oninput = () => { const v = fromPos(+inp.value); out.textContent = fmtVal(p, v); inp.style.setProperty('--p', inp.value / 10 + '%'); set(v); };
       inp.ondblclick = () => { delete S.fx[key].v[sym]; fxApply(); };
-      refresh = () => { const v = get(); inp.value = toPos(v); out.textContent = fmtVal(p, v); };
+      refresh = () => { const v = get(); inp.value = toPos(v); out.textContent = fmtVal(p, v); inp.style.setProperty('--p', inp.value / 10 + '%'); };
     }
     box.appendChild(el); fxCtl.push(refresh);
   }
@@ -878,6 +1016,7 @@
     if (!S.fx) return;
     $('fxFixerOn').checked = S.fx.fixer.on; $('fxVerbOn').checked = S.fx.verb.on;
     $('fxFixer').classList.toggle('off', !S.fx.fixer.on); $('fxVerb').classList.toggle('off', !S.fx.verb.on);
+    $('chFixer').classList.toggle('on', !!S.fx.fixer.on); $('chVerb').classList.toggle('on', !!S.fx.verb.on);
     if (fxModsReady.fixer) {
       for (const [key, sel, desc, list] of [['fixer', 'fxPreset', 'fxPresetDesc', Effects.FIXER_PRESETS], ['verb', 'fxVerbPreset', 'fxVerbPresetDesc', Effects.VERB_PRESETS]]) {
         const id = Effects.presetOf(key, fxModsReady[key], S.fx[key]), pr = list.find(q => q.id === id);
@@ -952,6 +1091,9 @@
       applyEdit(e => Edit.repeat(e, a, b), `repeat ${counts(n)}`); S.sel = sel.b < S.map.beats.length ? sel : null; refresh();
     },
     fade: () => { if (!S.sel) return; const [a, b] = selRange(); applyEdit(e => Edit.fadeEnding(e, a, b), 'fade-out ending'); },
+    fadeIn: () => { if (!S.sel) return; const [a, b] = selRange(); const n = S.sel.b - S.sel.a + 1; applyEdit(e => Edit.fadeStart(e, a, b), 'fade-in start'); S.sel = { a: 0, b: Math.min(n, S.map.beats.length) - 1 }; refresh(); },
+    volume: db => { if (!S.sel) return; const [a, b] = selRange(), cur = Edit.volAt(S.edit.vol, Edit.toSource(S.edit, (a + b) / 2));
+      const next = Math.max(-12, Math.min(9, Math.round(cur + db))), keep = { ...S.sel }; applyEdit(e => Edit.setVolume(e, a, b, next), `${db > 0 ? 'louder' : 'quieter'} (${next > 0 ? '+' : ''}${next} dB)`); S.sel = keep; refresh(); flash(`That part is now ${next === 0 ? 'back to its own level' : `${Math.abs(next)} dB ${next > 0 ? 'louder' : 'quieter'}`}.`); },
     move: () => { if (!S.sel) return; S.mode = S.mode === 'move' ? null : 'move'; refresh(); },
     moveTo: i => {   // put the selection before beat i (i = beats.length: at the very end)
       const [a, b] = selRange(), B = S.map.beats, t = i >= B.length ? S.song.duration : i === 0 ? 0 : B[i];
@@ -995,6 +1137,59 @@
     const j = S.joins[joinIdx], sp = span(); S.view.start = j.t - sp / 2; viewClamp();
     play(Math.max(0, j.t - 2.5));
   }
+  // ---------- the Sound tab's live spectrum ----------
+  let scopeOn = false;
+  function fxScope() {
+    if (scopeOn) return; scopeOn = true;
+    const cvs = $('fxScope'), g = cvs.getContext('2d');
+    let bufA = null, bufB = null, last = 0, peakHold = null;
+    const css = getComputedStyle(document.documentElement), cA = css.getPropertyValue('--tape-3').trim() || '#19A7BC', cB = css.getPropertyValue('--tape-6').trim() || '#9A6BF7';
+    const frame = now => {
+      if (!scopeOn) return;
+      if ($('fxScopeBox').offsetParent === null) { scopeOn = false; return; }   // the tab was left
+      requestAnimationFrame(frame);
+      if (now - last < 33) return; last = now;
+      const d = Math.min(2, devicePixelRatio || 1), W = cvs.clientWidth, H = cvs.clientHeight;
+      if (cvs.width !== Math.round(W * d) || cvs.height !== Math.round(H * d)) { cvs.width = Math.round(W * d); cvs.height = Math.round(H * d); }
+      g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H);
+      // grid: octaves and 12 dB lines
+      const fx = f => Math.log(f / 30) / Math.log(18000 / 30) * W, dy = db => H * (1 - (db + 92) / 80);
+      g.strokeStyle = 'rgba(255,255,255,.05)'; g.lineWidth = 1; g.fillStyle = 'rgba(151,160,184,.55)'; g.font = '10px ' + (css.getPropertyValue('--f-mono') || 'monospace');
+      for (const f of [60, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]) { const x = Math.round(fx(f)) + 0.5; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); g.fillText(f >= 1000 ? f / 1000 + 'k' : String(f), x + 3, H - 4); }
+      for (let db = -84; db <= -12; db += 12) { const y = Math.round(dy(db)) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+      const live = playing && anPost;
+      $('fxScopeHint').hidden = !!live;
+      if (!live) { $('fxChain').classList.remove('live'); return; }
+      $('fxChain').classList.add('live');
+      const sr = ctx.sampleRate, n = anPost.frequencyBinCount;
+      if (!bufA || bufA.length !== n) { bufA = new Float32Array(n); bufB = new Float32Array(n); peakHold = new Float32Array(Math.ceil(W)).fill(-120); }
+      const usePre = !!fxLive && (S.fx.fixer.on || S.fx.verb.on);
+      if (usePre) anPre.getFloatFrequencyData(bufA); anPost.getFloatFrequencyData(bufB);
+      // each point: the power over a 1/6 octave around it (smooth at the bottom, where bins are wide, and the top),
+      // tilted 4.5 dB an octave so music looks about level
+      const binOf = f => f / (sr / 2) * n;
+      const curve = buf => { const pts = []; for (let x = 0; x <= W; x += 3) { const f = 30 * Math.pow(18000 / 30, x / W);
+        const a = binOf(f / 1.0595), b = binOf(f * 1.0595); let pw = 0, c = 0;
+        if (b - a < 1) { const i = Math.min(n - 2, Math.floor(binOf(f))), t = binOf(f) - i; pw = Math.pow(10, buf[i] / 10) * (1 - t) + Math.pow(10, buf[i + 1] / 10) * t; c = 1; }
+        else for (let k = Math.max(0, Math.floor(a)); k <= Math.min(n - 1, Math.ceil(b)); k++) { pw += Math.pow(10, buf[k] / 10); c++; }
+        const v = 10 * Math.log10(pw / Math.max(1, c) + 1e-13);
+        pts.push([x, Math.max(0, Math.min(H, dy(v + 4.5 * Math.log2(f / 1000))))]); } return pts; };
+      const after = curve(bufB);
+      // what you hear: a glowing filled curve in the two module colours
+      const grad = g.createLinearGradient(0, 0, W, 0); grad.addColorStop(0, cA); grad.addColorStop(1, cB);
+      g.beginPath(); g.moveTo(0, H); after.forEach(([x, y]) => g.lineTo(x, y)); g.lineTo(W, H); g.closePath();
+      const fill = g.createLinearGradient(0, 0, 0, H); fill.addColorStop(0, 'rgba(154,107,247,.5)'); fill.addColorStop(0.6, 'rgba(25,167,188,.16)'); fill.addColorStop(1, 'rgba(25,167,188,.03)');
+      g.fillStyle = fill; g.fill();
+      g.beginPath(); after.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y));
+      g.strokeStyle = grad; g.lineWidth = 2; g.shadowColor = cB; g.shadowBlur = 12; g.stroke(); g.shadowBlur = 0;
+      // the peaks fall back slowly
+      after.forEach(([x, y], i) => { const v = H - y; peakHold[i] = Math.max(v, (peakHold[i] || 0) - 1.2); });
+      g.fillStyle = 'rgba(233,236,245,.55)'; after.forEach(([x], i) => g.fillRect(x - 1, H - peakHold[i] - 1, 2, 1.5));
+      // the song as it is: a thin grey line
+      if (usePre) { const before = curve(bufA); g.beginPath(); before.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.strokeStyle = 'rgba(233,236,245,.45)'; g.lineWidth = 1.2; g.setLineDash([4, 3]); g.stroke(); g.setLineDash([]); }
+    };
+    requestAnimationFrame(frame);
+  }
   // ---------- steps (tabs) ----------
   const TABS = ['counts', 'song', 'edit', 'sound', 'save'];
   function showTab(name) {
@@ -1003,6 +1198,7 @@
     document.querySelectorAll('.tab-page').forEach(p => { p.hidden = p.dataset.tab !== name; });
     S.tab = name;
     if (name === 'save') showSaveWhat();
+    if (name === 'sound') fxScope();
   }
   $('tabs').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab); };
 
@@ -1036,12 +1232,15 @@
   }
   const guard = fn => async () => { if (!S.song || saving) return; saving = true; try { await fn(); } catch (e) { alertNote(`Not saved: ${e.message}`); saveNote(''); } finally { saving = false; } };
   let saving = false, mp3Mod = null, appVersion = '';
-  api.info().then(i => { appVersion = i.version; }).catch(() => {});
+  api.info().then(i => { appVersion = i.version; $('appVer').textContent = 'v' + i.version; $('appVer').title = `SI Music Editor ${i.version}`; }).catch(() => {});
   const keyNames = () => S.keys && S.keys.song >= 0 ? { name: Keys.keyName(S.keys.song), short: Keys.short(S.keys.song).replace('♯', '#').replace('♭', 'b') } : null;
   async function mp3Bytes(f) {
     mp3Mod = mp3Mod || WebAssembly.compile(new Uint8Array(await api.fxModule('si-mp3.wasm')));
     const t = Counts.tempo(S.map), k = keyNames(), found = S.found || {};
-    return Mp3.encode(await mp3Mod, f.ch, f.sr, { kbps: 320, quality: 0,
+    // a true-peak limit at -1 dBTP first: an MP3 decoder rebuilds the waves between samples, and a song levelled to 98%
+    // would clip there. LAME gets the float audio as it is (no dither: it has no fixed bit depth to dither to)
+    const safe = Mp3.truePeak(f.ch, f.sr, -1).channels;
+    return Mp3.encode(await mp3Mod, safe, f.sr, { kbps: 320, quality: 0,
       tags: { TIT2: found.title || baseName(), TPE1: found.artist || '', TALB: found.album || '', TBPM: t.bpm ? Math.round(t.bpm * f.r) : '', TKEY: k ? k.short : '', COMM: 'Edited with SI Music Editor' },
       onProgress: p => { saveNote(`Making the MP3… ${Math.round(p * 100)}%`); return new Promise(res => setTimeout(res, 0)); } });
   }
@@ -1057,24 +1256,70 @@
     const r = await api.saveFile('mp3', `${baseName()}${f.tag}.mp3`, { bytes });
     saveNote(r ? `Saved <b>${esc(r.path.split(/[\\/]/).pop())}</b> (${sizeText(r.size)}, MP3 320 kbps).` : '');
   });
-  const saveDance = guard(async () => {
-    showTab('save');
-    const f = await renderFinal(), kind = $('danceAudio').value === 'mp3' ? 'mp3' : 'wav';
-    const bytes = kind === 'mp3' ? await mp3Bytes(f) : Edit.encodeWav(f.ch, f.sr, 24);
+  /** The .dance file's contents for the finished song f (music inside as WAV or MP3). */
+  async function danceFile(f, kind, mp3) {
+    const bytes = kind === 'mp3' ? mp3 || await mp3Bytes(f) : Edit.encodeWav(f.ch, f.sr, 24);
     const found = S.found || {}, title = found.title || baseName(), k = keyNames(), fx = [];
     if (S.fx.fixer.on) fx.push('SI Audio Fixer'); if (S.fx.verb.on) fx.push('SI Mid Verb');
     const runs = secRuns().map(r => ({ name: S.secList[r.k] ? S.secList[r.k].name : 'Section', label: S.secList[r.k] ? S.secList[r.k].label : '', a: r.a }));
     const data = Dance.project({ map: S.map, rate: f.r, title, artist: found.artist || '', audioName: `${title}${f.tag}.${kind}`, duration: f.ch[0].length / f.sr,
       channels: f.ch, runs, lyrics: S.lyrPlaced || [], key: k, version: appVersion, effects: fx.join(', '), source: S.song.name });
+    return { kind: 'dance', name: `${title}${f.tag}.dance`, data, audio: { ext: kind, bytes } };
+  }
+  const saveDance = guard(async () => {
+    showTab('save');
+    const f = await renderFinal(), kind = $('danceAudio').value === 'mp3' ? 'mp3' : 'wav';
+    const df = await danceFile(f, kind), data = df.data;
     saveNote('Writing the .dance file…');
-    const r = await api.saveFile('dance', `${title}${f.tag}.dance`, { data, audio: { ext: kind, bytes } });
+    const r = await api.saveFile('dance', df.name, { data, audio: df.audio });
     saveNote(r ? `Saved <b>${esc(r.path.split(/[\\/]/).pop())}</b> (${sizeText(r.size)}): ${data.project.bpm} BPM, ${data.si.eights.length} eights, ${data.project.sections.length} sections${data.si.lyrics.length ? `, ${data.si.lyrics.length} lyric lines` : ''}.` : '');
   });
   /** The project: where the song is and everything done to it. The music file is never changed. */
-  const saveProject = guard(async () => {
-    const data = { app: 'si-music-editor', kind: 'project', format: 1, saved: new Date().toISOString(), version: appVersion,
+  const projectData = () => ({ app: 'si-music-editor', kind: 'project', format: 1, saved: new Date().toISOString(), version: appVersion,
       song: { path: S.song.path, name: S.song.name, hash: S.song.hash, duration: S.song.src.duration },
-      state: { engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, secAuto: S.secAuto, found: S.found, fx: S.fx, lyrics: S.lyrics, speed: S.speed } };
+      state: { engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, secAuto: S.secAuto, found: S.found, fx: S.fx, lyrics: S.lyrics, speed: S.speed } });
+  /** Save the .dance file and open it in the Choreography Workbook (the app the computer opens .dance files with). */
+  const sendWorkbook = guard(async () => {
+    showTab('save');
+    const f = await renderFinal(), df = await danceFile(f, $('danceAudio').value === 'mp3' ? 'mp3' : 'wav');
+    saveNote('Writing the .dance file for the Choreography Workbook…');
+    const w = await api.outWrite('', [df]), file = w.files[0].path;
+    const err = await api.outOpen(file);
+    S.lastSent = file;
+    saveNote(err ? `<b>Saved, but it didn't open:</b> is the Choreography Workbook installed? The file is <b>${esc(file)}</b>. <button class="btn small" id="sentShow">Show the file</button> <button class="btn small" id="getWorkbook">Get the Choreography Workbook</button>`
+      : `Sent to the Choreography Workbook: <b>${esc(file.split(/[\\/]/).pop())}</b> (${sizeText(w.files[0].size)}), also kept in ${esc(w.dir)}.`);
+    const sh = $('sentShow'); if (sh) sh.onclick = () => api.outShow(file);
+    const gw = $('getWorkbook'); if (gw) gw.onclick = () => api.openLink('https://github.com/leeerickson/Choreography-Workbook/releases/latest');
+  });
+  /** Email: the picked formats are written to a folder, then sent from the computer's email (see main.js out:mail). */
+  const SEND_KINDS = { mp3: 'MP3', dance: '.dance', wav: 'WAV', counts: 'Counts text', project: 'Project' };
+  const sendMail = guard(async () => {
+    const pick = [...document.querySelectorAll('#sendKinds input:checked')].map(x => x.value);
+    if (!pick.length) { $('sendInfo').innerHTML = '<b>Pick at least one kind of file to send.</b>'; return; }
+    const to = $('sendTo').value.trim();
+    if (to && !to.split(/[,;\s]+/).filter(Boolean).every(a => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a))) { $('sendInfo').innerHTML = '<b>That email address doesn\'t look right.</b> You can also leave it empty and fill it in in your email.'; return; }
+    const f = await renderFinal(), files = [], found = S.found || {}, title = found.title || baseName();
+    let mp3 = null;
+    if (pick.includes('mp3') || (pick.includes('dance') && $('sendDanceMp3').checked)) { mp3 = await mp3Bytes(f); }
+    $('sendInfo').textContent = 'Getting the files ready…';
+    if (pick.includes('mp3')) files.push({ kind: 'mp3', name: `${baseName()}${f.tag}.mp3`, bytes: mp3 });
+    if (pick.includes('dance')) files.push(await danceFile(f, $('sendDanceMp3').checked ? 'mp3' : 'wav', mp3));
+    if (pick.includes('wav')) files.push({ kind: 'wav', name: `${baseName()}${f.tag}.wav`, bytes: Edit.encodeWav(f.ch, f.sr, 24) });
+    if (pick.includes('counts')) files.push({ kind: 'text', name: `${baseName()} counts.txt`, text: countsText() });
+    if (pick.includes('project')) files.push({ kind: 'project', name: `${baseName()}.simusic`, data: projectData() });
+    const w = await api.outWrite(`To send/${title}`, files), total = w.files.reduce((a, x) => a + x.size, 0);
+    const note = $('sendMsg').value.trim();
+    const body = `${note ? note + '\n\n' : ''}${title}${found.artist ? ' by ' + found.artist : ''}, ${fmt(f.ch[0].length / f.sr, 0)}.\nAttached: ${w.files.map(x => x.path.split(/[\\/]/).pop()).join(', ')}.\n\nMade with SI Music Editor.`;
+    const r = await api.outMail({ to, subject: `${title}: music for class`, body, files: w.files.map(x => x.path) });
+    S.lastSend = { to, files: w.files, dir: w.dir, how: r.how };
+    const big = total > 20 * 1048576 ? ` <b>That's ${sizeText(total)}:</b> many email services stop at 20 to 25 MB, so send the MP3 or a .dance with MP3 inside, or share the folder.` : '';
+    $('sendInfo').innerHTML = (r.how === 'share' ? `Pick Mail (or Messages, AirDrop) to send <b>${w.files.length} file${w.files.length > 1 ? 's' : ''}</b> (${sizeText(total)}).`
+      : `Your email is open with the message written. <b>Drag the ${w.files.length} file${w.files.length > 1 ? 's' : ''}</b> (${sizeText(total)}) into it from the folder that opened: ${esc(w.dir)}.`) + big
+      + ` <button class="btn small" id="sendShow">Show the files</button>`;
+    $('sendShow').onclick = () => api.outShow(w.files[0].path);
+  });
+  const saveProject = guard(async () => {
+    const data = projectData();
     const r = await api.saveFile('project', S.projectPath || `${baseName()}.simusic`, { data });
     if (r) S.projectPath = r.path;
     saveNote(r ? `Saved the project <b>${esc(r.path.split(/[\\/]/).pop())}</b>. Your music file wasn't changed.` : '');
@@ -1383,16 +1628,20 @@
   $('clickVol').oninput = e => { audio(); clickGain.gain.value = +e.target.value; };
   $('btnExport').onclick = exportCounts;
   $('edCut').onclick = edits.cut; $('edMove').onclick = edits.move; $('edRepeat').onclick = edits.repeat; $('edFade').onclick = edits.fade;
+  $('edFadeIn').onclick = edits.fadeIn; $('edLouder').onclick = () => edits.volume(3); $('edQuieter').onclick = () => edits.volume(-3);
   $('edOriginal').onclick = edits.original;
   $('findId').onclick = () => findSong(false); $('findGo').onclick = findTyped; $('findQ').onkeydown = e => { if (e.key === 'Enter') findTyped(); };
-  $('fitGo').onclick = makeFit; $('fitTime').onkeydown = e => { if (e.key === 'Enter') makeFit(); }; $('edTry').onclick = edits.another; $('edHear').onclick = hearJoin; $('btnSave').onclick = saveSong; $('saveMp3').onclick = saveMp3; $('saveDance').onclick = saveDance; $('saveProject').onclick = saveProject;
+  $('fitGo').onclick = makeFit; $('fitTime').onkeydown = e => { if (e.key === 'Enter') makeFit(); }; $('edTry').onclick = edits.another; $('edHear').onclick = hearJoin; $('btnSave').onclick = saveSong; $('saveMp3').onclick = saveMp3; $('saveDance').onclick = saveDance; $('saveProject').onclick = saveProject; $('sendWorkbook').onclick = sendWorkbook; $('sendGo').onclick = sendMail;
   $('chkSnap').onchange = () => { if (S.sel && S.map) S.sel = snapSel(S.sel.a, S.sel.b); refresh(); };
   async function exportCounts() {
     if (!S.map) return;
     // at another speed every time is stretched, so the sheet matches the saved song
+    await api.saveText(S.song.name.replace(/\.[^.]+$/, '') + ' counts.txt', countsText());
+  }
+  function countsText() {
     const r = rate(), m = { ...S.map, beats: S.map.beats.map(b => b / r) }, lp = (S.lyrPlaced || []).map(p => ({ ...p, t: p.t / r }));
-    await api.saveText(S.song.name.replace(/\.[^.]+$/, '') + ' counts.txt', Counts.asText(m, S.song.name) + (Math.abs(r - 1) > 0.001 ? `\nSpeed: ${Math.round(r * 100)}% (times are for the song at this speed)\n` : '')
-      + (lp.length ? `\n\nLyrics (${S.lyrics.transcribed ? 'written down from the singing; check the words' : `${S.lyrics.artist} – ${S.lyrics.title}, LRCLIB`})\n${Lyrics.asText(lp)}\n` : ''));
+    return Counts.asText(m, S.song.name) + (Math.abs(r - 1) > 0.001 ? `\nSpeed: ${Math.round(r * 100)}% (times are for the song at this speed)\n` : '')
+      + (lp.length ? `\n\nLyrics (${S.lyrics.transcribed ? 'written down from the singing; check the words' : `${S.lyrics.artist} – ${S.lyrics.title}, LRCLIB`})\n${Lyrics.asText(lp)}\n` : '');
   }
   document.addEventListener('keydown', e => {
     if (e.target.matches('input[type=text],textarea')) return;
@@ -1481,5 +1730,5 @@
   window.addEventListener('resize', draw);
   S.findSong = findSong; S.findLinks = findLinks; S.showFound = showFound;
   S.sec = sec; S.makeFit = makeFit; S.useFit = useFit; S.secRuns = secRuns; S.fitOptions = () => fitOptions;
-  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.saveMp3 = saveMp3; S.saveDance = saveDance; S.saveProject = saveProject; S.showTab = showTab; S.findLyrics = findLyrics; S.transcribe = transcribe; S.txOffer = txOffer; S.getModel = getModel; S.learnSong = learnSong; S.fxReady = () => fxReady; S.fxApply = fxApply; S.stretchRender = async () => Effects.stretchOffline(S.song.rendered, S.song.src.sampleRate, rate(), STRETCH); S.setSpeed = setSpeed; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
+  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.saveMp3 = saveMp3; S.saveDance = saveDance; S.saveProject = saveProject; S.showTab = showTab; S.findLyrics = findLyrics; S.transcribe = transcribe; S.txOffer = txOffer; S.getModel = getModel; S.learnSong = learnSong; S.fxReady = () => fxReady; S.fxApply = fxApply; S.stretchRender = async () => Effects.stretchOffline(S.song.rendered, S.song.src.sampleRate, rate(), STRETCH); S.setSpeed = setSpeed; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.busyWords = busyWords; S.sendWorkbook = sendWorkbook; S.sendMail = sendMail; S.busyFact = busyFact; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
 })();

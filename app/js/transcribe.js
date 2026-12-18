@@ -39,7 +39,8 @@
     return out.sort((a, b) => a.t - b.t);
   }
   // transformers.js listens in 30 s windows that overlap by 5 s on each side: a new window every 20 s
-  const chunkCount = seconds => Math.max(1, Math.ceil(Math.max(0, seconds - 10) / 20));
+  /** The same count as the pipeline: 30 s windows, a step of 20 s, the last one reaching the end. */
+  const chunkCount = seconds => { const n = Math.ceil(seconds * 16000); let v = 0, k = 0; for (;;) { k++; if (v + 480000 >= n) return k; v += 320000; } };
 
   return { lines, chunkCount };
 }));

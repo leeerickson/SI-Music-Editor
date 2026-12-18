@@ -1,6 +1,6 @@
 // SI Music Editor: Electron main process. Window, menus, file dialogs, the analysis cache, and the beat model
 // (run in a utility process so a 20-second analysis never freezes the window).
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, utilityProcess, net, protocol } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, utilityProcess, net, protocol, ShareMenu } = require('electron');
 const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const pkg = require('./package.json');
 const Links = require('./songlinks.js');
@@ -205,6 +205,41 @@ ipcMain.handle('save:file', async (_e, kind, suggested, payload) => {
     ...(payload.audio ? [{ name: `media/audio.${payload.audio.ext}`, data: Buffer.from(payload.audio.bytes), store: true }] : [])]);
   await fs.promises.writeFile(r.filePath, bytes);
   return { path: r.filePath, size: bytes.length };
+});
+// ---------- sending: to the Choreography Workbook, or by email ----------
+// Files to send are written (no save dialog) under Documents/SI Music Editor/<folder>. Tests write under SME_OUT_DIR.
+const outDir = sub => path.join(process.env.SME_OUT_DIR || path.join(app.getPath('documents'), 'SI Music Editor'), ...(sub ? [sub] : []));
+const cleanName = n => String(n).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'song';
+function fileBytes(f) {
+  if (f.kind === 'text') return Buffer.from(f.text, 'utf8');
+  if (f.kind === 'project') return Buffer.from(JSON.stringify(f.data, null, 1), 'utf8');
+  if (f.kind === 'dance') return Zip.zip([{ name: 'project.json', data: Buffer.from(JSON.stringify(f.data, null, 1), 'utf8') },
+    ...(f.audio ? [{ name: `media/audio.${f.audio.ext}`, data: Buffer.from(f.audio.bytes), store: true }] : [])]);
+  return Buffer.from(f.bytes);
+}
+ipcMain.handle('out:write', async (_e, sub, files) => {
+  const dir = outDir(sub && cleanName(sub)); await fs.promises.mkdir(dir, { recursive: true });
+  const out = [];
+  for (const f of files) { const p = path.join(dir, cleanName(f.name)), b = fileBytes(f); await fs.promises.writeFile(p, b); out.push({ path: p, size: b.length }); }
+  return { dir, files: out };
+});
+// Open a file with the app the computer uses for it (a .dance file: the Choreography Workbook). '' when it opened.
+ipcMain.handle('out:open', async (_e, file) => {
+  if (process.env.SME_FAKE_NET) { (global.smeOpened = global.smeOpened || []).push('file:' + file); return ''; }
+  return shell.openPath(file);
+});
+ipcMain.handle('out:show', (_e, file) => { if (!process.env.SME_FAKE_NET) shell.showItemInFolder(file); return true; });
+// Email: on a Mac the share menu (Mail, Messages, AirDrop) takes the files themselves; elsewhere the email app opens
+// with the message written and the folder with the files opens beside it, to drag them in.
+ipcMain.handle('out:mail', async (_e, { to, subject, body, files }) => {
+  if (process.platform === 'darwin' && ShareMenu && !process.env.SME_FAKE_NET) {
+    new ShareMenu({ filePaths: files, texts: [body] }).popup({ window: win });
+    return { how: 'share' };
+  }
+  const url = `mailto:${encodeURIComponent(to || '').replace(/%40/g, '@').replace(/%2C/gi, ',')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  openOut(url);
+  if (files[0] && !process.env.SME_FAKE_NET) shell.showItemInFolder(files[0]);
+  return { how: 'mailto' };
 });
 ipcMain.handle('project:read', async (_e, file) => {
   const data = JSON.parse(await fs.promises.readFile(file, 'utf8'));

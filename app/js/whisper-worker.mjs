@@ -16,6 +16,9 @@ env.backends.onnx.wasm.wasmPaths = {
 };
 env.backends.onnx.wasm.numThreads = Math.max(1, Math.min(8, (self.navigator.hardwareConcurrency || 2) - 1));
 
+/** How many 30 s windows the pipeline cuts n samples into (30 s windows, 5 s overlap on each side: a step of 20 s). */
+function windows(n, sr) { let v = 0, k = 0; for (;;) { k++; if (v + 30 * sr >= n) return k; v += 20 * sr; } }
+
 self.onmessage = async ({ data }) => {
   if (!data || data.type !== 'run') return;
   try {
@@ -28,12 +31,19 @@ self.onmessage = async ({ data }) => {
         if (seen.get(p.file) !== v) { seen.set(p.file, v); self.postMessage({ type: 'load', file: p.file, progress: v }); }
       },
     });
+    // progress: one step per 30 s window the model listens to. Counted where the pipeline asks the model for each
+    // window (the streamer's finish call can come more than once a window, which ran the count past 100%)
     let done = 0;
-    self.postMessage({ type: 'listen', done, total: data.chunks });
+    const total = windows(data.audio.length, 16000);
+    self.postMessage({ type: 'listen', done, total });
+    const gen = asr.model.generate.bind(asr.model);
+    asr.model.generate = async (...a) => { const r = await gen(...a); done = Math.min(total, done + 1); self.postMessage({ type: 'listen', done, total }); return r; };
     let streamer = null;
-    try { streamer = new WhisperTextStreamer(asr.tokenizer, { skip_prompt: true, callback_function: () => {}, on_finalize: () => self.postMessage({ type: 'listen', done: ++done, total: data.chunks }) }); } catch (_) {}
+    try { streamer = new WhisperTextStreamer(asr.tokenizer, { skip_prompt: true, callback_function: t => { const w = String(t || '').replace(/<\|[^|]*\|>/g, '').trim(); if (w) self.postMessage({ type: 'words', text: w }); } }); } catch (_) {}
     const out = await asr(data.audio, {
       return_timestamps: true, chunk_length_s: 30, stride_length_s: 5, task: 'transcribe',
+      // a 30 s window of singing is well under 200 words; this stops a model stuck repeating itself from running on
+      max_new_tokens: 220,
       ...(streamer ? { streamer } : {}),
     });
     self.postMessage({ type: 'done', chunks: out.chunks || (out.text ? [{ text: out.text, timestamp: [0, data.seconds] }] : []) });

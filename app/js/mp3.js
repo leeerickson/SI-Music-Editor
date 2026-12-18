@@ -56,5 +56,48 @@
     if (b.length < 10 || b[0] !== 0x49 || b[1] !== 0x44 || b[2] !== 0x33) return 0;
     return 10 + ((b[6] & 0x7f) << 21 | (b[7] & 0x7f) << 14 | (b[8] & 0x7f) << 7 | (b[9] & 0x7f)) + (b[5] & 0x10 ? 10 : 0);
   }
-  return { encode, id3Size };
+  /** The highest value between samples (true peak), 4x oversampled with a windowed sinc, per sample position (both
+   *  channels together). */
+  const TAPS = 16, PH = 4;
+  const KERNEL = (() => { const k = []; for (let ph = 1; ph < PH; ph++) { const row = new Float32Array(2 * TAPS); let sum = 0;
+    for (let j = 0; j < 2 * TAPS; j++) { const x = j - TAPS + 1 - ph / PH, w = 0.5 + 0.5 * Math.cos(Math.PI * x / TAPS); row[j] = (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)) * w; sum += row[j]; }
+    for (let j = 0; j < row.length; j++) row[j] /= sum; k.push(row); } return k; })();
+  function truePeaks(channels, near = 0) {
+    const n = channels[0].length, tp = new Float32Array(n);
+    for (const d of channels) for (let i = 0; i < n; i++) {
+      let m = Math.abs(d[i]);
+      // only near the top is it worth working out (between-sample peaks rise at most a few dB over the samples)
+      if (i >= TAPS - 1 && i + TAPS < n && (m >= near || Math.abs(d[i + 1]) >= near)) for (const row of KERNEL) { let v = 0; for (let j = 0; j < row.length; j++) v += row[j] * d[i - TAPS + 1 + j]; v = Math.abs(v); if (v > m) m = v; }
+      if (m > tp[i]) tp[i] = m;
+    }
+    return tp;
+  }
+  /** A true-peak limiter for the MP3: nothing (between samples too) goes over ceilDb, so the song doesn't clip once
+   *  it's decoded. Look-ahead 1.5 ms, gentle 80 ms release, both channels together. Returns new channels, and the
+   *  most it turned down (dB). Music under the ceiling comes back sample for sample. */
+  function truePeak(channels, sr, ceilDb = -1) {
+    const ceil = Math.pow(10, ceilDb / 20), n = channels[0].length;
+    let cur = channels.map(c => Float32Array.from(c)), most = 0;
+    for (let pass = 0; pass < 3; pass++) {
+      const tp = truePeaks(cur, ceil * 0.5);
+      let over = false; for (let i = 0; i < n; i++) if (tp[i] > ceil * 1.0005) { over = true; break; }
+      if (!over) break;
+      const L = Math.max(1, Math.round(0.0015 * sr)), need = new Float32Array(n);
+      for (let i = 0; i < n; i++) need[i] = tp[i] > ceil ? ceil / tp[i] * 0.999 : 1;
+      // the lowest gain needed in the next L samples (a sliding minimum), then averaged over L: it ramps down before a peak
+      const mn = new Float32Array(n), dq = new Int32Array(n); let h = 0, t = 0;
+      for (let i = n - 1; i >= 0; i--) {
+        while (t > h && need[dq[t - 1]] >= need[i]) t--; dq[t++] = i;
+        while (dq[h] > i + L) h++;
+        mn[i] = need[dq[h]];
+      }
+      const g = new Float32Array(n); let acc = 0;
+      for (let i = 0; i < n; i++) { acc += mn[i]; if (i >= L) acc -= mn[i - L]; g[i] = Math.min(mn[i], acc / Math.min(i + 1, L)); }
+      const rel = Math.exp(-1 / (0.08 * sr)); let env = 1;
+      for (let i = 0; i < n; i++) { env = g[i] < env ? g[i] : 1 - (1 - env) * rel; if (env > 1) env = 1; g[i] = Math.min(g[i], env); if (1 - g[i] > most) most = 1 - g[i]; }
+      cur = cur.map(c => { const o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = c[i] * g[i]; return o; });
+    }
+    return { channels: cur, reducedDb: most > 0 ? +(20 * Math.log10(1 - most)).toFixed(2) : 0 };
+  }
+  return { encode, id3Size, truePeak, truePeaks };
 }));

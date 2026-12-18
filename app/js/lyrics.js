@@ -5,6 +5,7 @@
  *  place(lines, srcMap, edit, shift)  where every line lands in the edited song: [{ t, text, line, beat, count, eight }]
  *  spans(lines, srcMap, edit, shift, duration)  every line as a span in the edited song, for the timeline:
  *                                     [{ t, end, text, line, cutEnd, cutStart }] (a line cut by an edit shows where)
+ *  singingAt(lines, t, shift)        true while a line is being sung at song time t (for soft joins)
  *  asText(placed)                     "8 #3, count 5   words" lines, for the counts sheet
  */
 (function (root, factory) {
@@ -65,10 +66,23 @@
     return out.sort((p, q) => p.t - q.t);
   }
 
+  /** Is someone singing at song time t? A line runs from its start to its own end, or (for lyrics with start times
+   *  only) for about as long as its words take to sing, and never past the next line. */
+  function singingAt(lines, t, shift = 0) {
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i]; if (!l.text) continue;
+      const a = l.t + shift; if (a > t) break;
+      const words = l.text.split(/\s+/).filter(Boolean).length;
+      const b = l.end != null ? lineEnd(lines, i, shift) : Math.min(lineEnd(lines, i, shift), a + 0.6 + 0.42 * words);
+      if (t > a + 0.05 && t < b - 0.05) return true;
+    }
+    return false;
+  }
+
   const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
   function asText(placed) {
     return placed.filter(p => p.text).map(p => `${fmt(p.t).padStart(7)}  ${p.eight ? `8 #${p.eight}, count ${p.count}` : 'before the count'}`.padEnd(30) + p.text).join('\n');
   }
 
-  return { parse, place, spans, asText, fmt };
+  return { parse, place, spans, singingAt, asText, fmt };
 }));

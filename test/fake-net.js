@@ -50,6 +50,7 @@ async function fetchFake(url, opts = {}) {
   }
   if (u.host === 'itunes.apple.com') {
     const term = (u.searchParams.get('term') || '').toLowerCase();
+    if (term.includes('neon')) return json({ resultCount: 1, results: [{ trackName: 'Shiny Neon Night', artistName: 'The Test Band', collectionName: 'Made Up', trackTimeMillis: 241000, trackViewUrl: 'https://music.apple.com/us/album/x/1?i=9' }] });
     return json({ resultCount: 1, results: term.includes('rodeo') ? [SONG] : [] });
   }
   if (u.host === 'api.song.link') return json(ODESLI);
@@ -69,6 +70,10 @@ async function fetchFake(url, opts = {}) {
       plainLyrics: 'Hold on to the sky\nWe dance till the morning\nTurn it around\nHold on to the sky', syncedLyrics: '[00:02.00] Hold on to the sky\n[00:06.20] We dance till the morning\n[00:20.40] Turn it around\n[00:30.00] Hold on to the sky' };
     const asked = `${u.searchParams.get('track_name') || ''} ${u.searchParams.get('q') || ''}`.toLowerCase();
     if (/hold on/.test(asked)) return json(u.pathname === '/api/get' ? hold : [hold]);
+    // one song of a medley, found from a hook (its title) and a few whole lines; its title search finds nothing in LRCLIB
+    const neon = { id: 88, trackName: 'Shiny Neon Night', artistName: 'The Test Band', albumName: 'Made Up', duration: 241, instrumental: false,
+      plainLyrics: 'Lights are flashing on the boulevard\nShiny neon night\nEverybody moving with a beating heart\nShiny neon night\nTake my hand and spin me round the floor\nWe were born to shine', syncedLyrics: '' };
+    if (u.pathname === '/api/get' && /neon/.test(asked)) return json(neon);
     if (u.pathname === '/api/get') return /rodeo/i.test(u.searchParams.get('track_name')) && /test band/i.test(u.searchParams.get('artist_name')) ? json(lrc) : json({ code: 404, name: 'TrackNotFound' }, 404);
     if (u.pathname === '/api/search') return json(/rodeo/i.test(u.searchParams.get('track_name') || u.searchParams.get('q') || '') ? [{ ...lrc, id: 43, duration: 200 }, lrc] : []);
   }

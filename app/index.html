@@ -38,12 +38,17 @@
 <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
 <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
 <symbol id="i-trending-down" viewBox="0 0 24 24"><polyline points="22 17 13.5 8.5 8.5 13.5 2 7"/><polyline points="16 17 22 17 22 11"/></symbol>
+<symbol id="i-trending-up" viewBox="0 0 24 24"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></symbol>
+<symbol id="i-volume-up" viewBox="0 0 24 24"><path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6A1.4 1.4 0 0 1 5.4 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.4 18.4a9 9 0 0 0 0-12.8"/></symbol>
+<symbol id="i-volume-down" viewBox="0 0 24 24"><path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6A1.4 1.4 0 0 1 5.4 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z"/><path d="M16 9a5 5 0 0 1 0 6"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M14.5 21.7a.5.5 0 0 0 .9 0L22 2.6a.5.5 0 0 0-.6-.6L2.3 8.6a.5.5 0 0 0 0 .9l8 3.2a2 2 0 0 1 1.1 1.1z"/><path d="m21.9 2.1-10.9 10.9"/></symbol>
+<symbol id="i-mail" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></symbol>
 <symbol id="i-save" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></symbol>
 <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></symbol>
 </svg>
 
 <header class="top">
-  <div class="brand"><div class="brand-mark"><span></span><span></span><span></span></div><div class="brand-name">SI Music Editor</div></div>
+  <div class="brand"><div class="brand-mark"><span></span><span></span><span></span></div><div class="brand-name">SI Music Editor</div><span class="brand-ver mono" id="appVer"></span></div>
   <div class="song" id="songBox" hidden><div class="song-name" id="songName"></div><div class="song-meta mono" id="songMeta"></div></div>
   <div class="spacer"></div>
   <div class="chips" id="chips" hidden>
@@ -85,6 +90,8 @@
   </section>
 
   <section class="busy" id="busy" hidden>
+    <canvas class="busy-bg" id="busyBg" aria-hidden="true"></canvas>
+    <div class="busy-words" id="busyWords" aria-hidden="true"></div>
     <div class="busy-card">
       <div class="notes" id="busyNotes" aria-hidden="true">
         <svg class="n"><use href="#n-eighth"/></svg><svg class="n wide"><use href="#n-beamed"/></svg><svg class="n"><use href="#n-quarter"/></svg><svg class="n"><use href="#n-eighth"/></svg><svg class="n wide"><use href="#n-beamed"/></svg><svg class="n"><use href="#n-quarter"/></svg><svg class="n"><use href="#n-eighth"/></svg>
@@ -93,7 +100,7 @@
       <div class="bar"><div class="bar-fill" id="busyFill"></div></div>
       <div class="muted" id="busyStage">Listening to the song</div>
       <button class="btn small busy-skip" id="busySkip" hidden title="Open the song now and learn its words later (Song and lyrics tab)">Skip learning for now</button>
-      <ol class="busy-steps" id="busySteps"><li>Open</li><li>Review and fix</li><li>Learn the song</li><li>Listen</li><li>Beats</li><li>Counts</li><li>Chords and sections</li></ol>
+      <ol class="busy-steps" id="busySteps"><li>Open</li><li>Review and fix</li><li>Learn the song</li><li>Identify</li><li>Listen</li><li>Beats</li><li>Counts</li><li>Chords and sections</li></ol>
     </div>
   </section>
 
@@ -188,6 +195,9 @@
         <button class="btn" id="edMove" disabled title="Move the selection: then click where it goes (M)"><svg><use href="#i-arrow-right-left"/></svg>Move</button>
         <button class="btn" id="edRepeat" disabled title="Play the selection twice (Ctrl D)"><svg><use href="#i-repeat"/></svg>Repeat</button>
         <button class="btn" id="edFade" disabled title="End the song here: fade out over the selection, drop everything after it"><svg><use href="#i-trending-down"/></svg>Fade out</button>
+        <button class="btn" id="edFadeIn" disabled title="Start the song here: fade in over the selection, drop everything before it"><svg><use href="#i-trending-up"/></svg>Fade in</button>
+        <button class="btn" id="edLouder" disabled title="Make the selection 3 dB louder (it stays with this music through other edits)"><svg><use href="#i-volume-up"/></svg>Louder</button>
+        <button class="btn" id="edQuieter" disabled title="Make the selection 3 dB quieter"><svg><use href="#i-volume-down"/></svg>Quieter</button>
       </div>
       <div class="joins" id="joinBox">
         <span id="joinInfo" class="muted">No edits yet. The original song is never changed.</span>
@@ -196,6 +206,7 @@
         <button class="btn small" id="edHear" title="Play a few seconds around the next join (J)" disabled><svg><use href="#i-headphones"/></svg>Hear the next join</button>
         <button class="btn small" id="edOriginal" title="Back to the whole song as it was" disabled>Original song</button>
       </div>
+      <div class="tx-list" id="txList" hidden></div>
     </div>
   
     <div class="panel fitp">
@@ -213,6 +224,11 @@
       <div class="panel-head"><h3>Polish the sound</h3><div class="spacer"></div>
         <span class="muted" id="fxInfo">Heard while playing, and put into the saved song.</span>
         <button class="btn small" id="fxCompare" title="Hold to hear the song without the effects">Hold for the original</button>
+      </div>
+      <div class="fx-scope" id="fxScopeBox" title="What the effects do to the sound, live while the song plays: the grey line is the song as it is, the glow is what you hear">
+        <canvas id="fxScope"></canvas>
+        <div class="fx-chain" id="fxChain"><span class="ch-node">Song</span><i></i><span class="ch-node ch-fixer" id="chFixer">Audio Fixer</span><i></i><span class="ch-node ch-verb" id="chVerb">Mid Verb</span><i></i><span class="ch-node">Speakers</span></div>
+        <div class="fx-scope-legend"><span class="lg-before">As it is</span><span class="lg-after">What you hear</span><span class="muted" id="fxScopeHint">Play the song to see the sound</span></div>
       </div>
       <div class="fx-grid">
         <div class="fx-card" id="fxFixer">
@@ -246,11 +262,33 @@
           <label class="save-opt" title="WAV keeps every detail; MP3 makes the file much smaller to email or share">Music inside <select id="danceAudio"><option value="wav">Lossless WAV (largest)</option><option value="mp3">MP3 320 kbps (about a fifth the size)</option></select></label>
           <button class="btn primary" id="saveDance" title="Save a .dance file (Ctrl Shift D)"><svg><use href="#i-save"/></svg>Save as .dance</button>
         </div>
+        <div class="save-card workbook">
+          <div class="save-title"><svg><use href="#i-send"/></svg>Choreography Workbook</div>
+          <p class="muted">Saves the .dance file and opens it straight in the Choreography Workbook, the app for building the choreography: counts, formations and notes, on this music.</p>
+          <button class="btn primary" id="sendWorkbook" title="Save the .dance file (with the music inside as picked on the left) and open it in the Choreography Workbook"><svg><use href="#i-send"/></svg>Save and send to Workbook</button>
+        </div>
         <div class="save-card">
           <div class="save-title"><svg><use href="#i-file-text"/></svg>Project</div>
           <p class="muted">Leaves your music file exactly as it is and remembers everything you did: counts, edits, sections, speed, effects and lyrics. Open it again to keep working.</p>
           <button class="btn primary" id="saveProject" title="Save the project (Ctrl S)"><svg><use href="#i-save"/></svg>Save project</button>
         </div>
+      </div>
+      <div class="send-box">
+        <div class="send-head"><svg><use href="#i-mail"/></svg><b>Send by email</b><span class="muted">Pick what to send, and to whom. Your own email sends it.</span></div>
+        <div class="send-kinds" id="sendKinds">
+          <label><input type="checkbox" value="mp3" checked><span>MP3</span></label>
+          <label><input type="checkbox" value="dance"><span>.dance</span></label>
+          <label class="sub" title="MP3 inside makes the .dance file about a fifth the size: easier to email"><input type="checkbox" id="sendDanceMp3" checked><span>with MP3 inside</span></label>
+          <label><input type="checkbox" value="counts" checked><span>Counts text</span></label>
+          <label><input type="checkbox" value="wav"><span>WAV</span></label>
+          <label title="The project needs the same music file on their computer"><input type="checkbox" value="project"><span>Project</span></label>
+        </div>
+        <div class="send-row">
+          <input type="email" id="sendTo" placeholder="Their email address (or fill it in in your email)" spellcheck="false" autocomplete="email">
+          <input type="text" id="sendMsg" placeholder="A note (optional): Here's our recital music!">
+          <button class="btn primary" id="sendGo" title="Get the files ready and open your email to send them"><svg><use href="#i-send"/></svg>Send</button>
+        </div>
+        <div class="muted send-info" id="sendInfo"></div>
       </div>
       <div class="save-more">
         <span class="muted">Also:</span>

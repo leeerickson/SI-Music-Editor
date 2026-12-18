@@ -292,6 +292,13 @@ const refDir = path.join(R, 'test', 'ref');
     let r = await Links.findByWords({ lines: sung, hints: [{ artist: '', title: 'learn test' }], seconds: 41 });
     assert.strictEqual(r.title, 'Hold On To The Sky'); assert.strictEqual(r.how, 'words'); assert(r.score > 0.9, r.score);
     assert(/Hold on to the sky/.test(r.lyrics.synced));
+    // a medley (most of what's sung is from other songs): found from its sung title and a few whole lines
+    const medley = ['Rolling thunder over distant water', 'Shiny neon night', 'Lights are flashing on the boulevard', 'Paper planes keep falling from the window',
+      'Shiny neon night', 'Everybody moving with a beating heart', 'Golden river carry me away tonight', 'Shiny neon night', 'Silver trains are leaving early morning', 'Winter roses dancing quietly'];
+    assert.strictEqual(Links.hookPhrases(medley)[0], 'shiny neon night');
+    assert(Links.wordMatch(medley.join(' '), 'Lights are flashing on the boulevard Shiny neon night Everybody moving with a beating heart') < 0.4, 'most words are from elsewhere');
+    r = await Links.findByWords({ lines: medley, hints: [{ artist: 'Madonna', title: 'Megamix Medley' }], seconds: 634 });
+    assert.strictEqual(r.title, 'Shiny Neon Night', JSON.stringify(r)); assert.strictEqual(r.how, 'words');
     r = await Links.findByWords({ lines: ['Completely different words here', 'Nothing like that song at all'], hints: [], seconds: 41 });
     assert(r.none);
     // from the file name alone: the title must match, and the length
@@ -441,6 +448,67 @@ const refDir = path.join(R, 'test', 'ref');
     // already right: only levelled
     const M = new Float32Array(n).map((_, i) => 0.98 * Math.sin(i / 5));
     r = AF.fix([M], sr); assert(!r.gainDb && !r.dc && !r.flipped, JSON.stringify(r));
+  });
+
+  await t('transitions: every kind keeps the length and the counts, singing gets a dissolve, endings ring on, volume and fade in', () => {
+    const sr = 22050, dur = 16, n = sr * dur, bl = 0.5;
+    const ch = [new Float32Array(n), new Float32Array(n)];
+    for (let i = 0; i < n; i++) { const tt = i / sr, v = 0.3 * Math.sin(2 * Math.PI * 220 * tt) + ((tt % bl) < 0.03 ? 0.4 * Math.sin(2 * Math.PI * 70 * tt) : 0); ch[0][i] = v; ch[1][i] = v; }
+    const base = Edit.cut(Edit.whole(dur), 4, 8);
+    const plain = Edit.render(ch, sr, base, bl).channels[0];
+    const diff = (x, a, b) => { let d = 0; for (let i = Math.round(a * sr); i < Math.round(b * sr); i++) d = Math.max(d, Math.abs(x[i] - plain[i])); return d; };
+    for (const type of Object.keys(Edit.TX)) {
+      const e = Edit.setTx(base, 1, type), r = Edit.render(ch, sr, e, bl), o = r.channels[0];
+      assert.strictEqual(o.length, plain.length, type + ' keeps the length');
+      assert(o.every(Number.isFinite), type + ' has no broken samples');
+      assert.strictEqual(r.joins[0].type, type);
+      assert(diff(o, 0, 3.7 - Edit.TX[type].beats * bl) < 1e-6, type + ' leaves the music well before the join alone');
+      if (type !== 'cut' && type !== 'dissolve') assert(diff(o, 3, 4) > 0.05, type + ' changes the last beats');
+      // the map (the counts) never moves
+      assert.deepStrictEqual(Edit.deriveMap({ beats: [0.5, 1, 1.5], strength: [1, 1, 1], isDown: [1, 0, 0], anchors: [0], meter: 4 }, e, dur).joins.length, 1);
+    }
+    // a clean cut where singing carries over becomes a dissolve of about half a beat
+    const r = Edit.render(ch, sr, base, bl, { carry: [true] });
+    assert(r.joins[0].auto && r.joins[0].type === 'dissolve' && r.joins[0].xfade >= 0.12, JSON.stringify(r.joins[0]));
+    // a set transition wins over the automatic dissolve
+    assert.strictEqual(Edit.render(ch, sr, Edit.setTx(base, 1, 'stutter'), bl, { carry: [true] }).joins[0].type, 'stutter');
+    // the transition stays with its join through another edit
+    const moved = Edit.cut(Edit.setTx(base, 1, 'echo'), 10, 12);
+    assert.strictEqual(Edit.txOf(moved, 1).type, 'echo');
+    // back to a clean cut clears it
+    assert.strictEqual(Edit.setTx(Edit.setTx(base, 1, 'echo'), 1, 'cut').tx, undefined);
+    // endings: echo and reverb ring on past the last count, the others keep the length
+    const echoEnd = Edit.render(ch, sr, Edit.setTx(base, 2, 'echo'), bl);
+    assert(echoEnd.channels[0].length > plain.length && echoEnd.ending === 'echo');
+    let tail = 0; for (let i = plain.length + sr * 0.2; i < plain.length + sr; i++) tail = Math.max(tail, Math.abs(echoEnd.channels[0][i]));
+    assert(tail > 0.01, 'the echo rings on: ' + tail);
+    assert.strictEqual(Edit.render(ch, sr, Edit.setTx(base, 2, 'tapestop'), bl).channels[0].length, plain.length);
+    assert(!Edit.isWhole(Edit.setTx(Edit.whole(dur), 1, 'tapestop'), dur), 'an ending on the whole song is an edit');
+    // louder / quieter by song time, ramped
+    const v = Edit.setVolume(base, 1, 3, -6);
+    assert.deepStrictEqual(v.vol, [{ s0: 1, s1: 3, db: -6 }]);
+    const vo = Edit.render(ch, sr, v, bl).channels[0];
+    let pa = 0, pb = 0; for (let i = 1.5 * sr; i < 2.5 * sr; i++) { pa += vo[i] ** 2; pb += plain[i] ** 2; }
+    assert(Math.abs(10 * Math.log10(pa / pb) + 6) < 0.2, 'quieter by 6 dB');
+    assert.strictEqual(Edit.setVolume(v, 0, 4, 0).vol, undefined, 'back to 0 dB clears it');
+    // fade in: starts at the selection, silent at the start
+    const f = Edit.fadeStart(base, 2, 4), fo = Edit.render(ch, sr, f, bl).channels[0];
+    assert.strictEqual(f.fadeIn, 2); assert(Math.abs(fo[5]) < 0.001 && Edit.length(f) === Edit.length(base) - 2);
+  });
+  await t('lyrics: singing at a time (start-only lines last about as long as their words)', () => {
+    const Lyrics = require(path.join(R, 'app', 'js', 'lyrics.js'));
+    const L = [{ t: 10, text: 'hold on to the sky' }, { t: 20, text: 'we dance' }];
+    assert(Lyrics.singingAt(L, 11.5) && !Lyrics.singingAt(L, 15) && Lyrics.singingAt(L, 20.6) && !Lyrics.singingAt(L, 9));
+    assert(Lyrics.singingAt([{ t: 10, end: 16, text: 'la' }], 15));
+  });
+  await t('MP3: a true-peak limit at -1 dBTP before LAME (between-sample peaks too); quiet music untouched', () => {
+    const M = require(path.join(R, 'app', 'js', 'mp3.js')), sr = 44100, n = sr * 2, a = new Float32Array(n);
+    for (let i = 0; i < n; i++) a[i] = 0.98 * Math.sin(2 * Math.PI * 11025 * i / sr + Math.PI / 4) * (i > sr ? 1 : 0.3);
+    const peak = ch => Math.max(...M.truePeaks(ch).slice(100, n - 100));
+    assert(20 * Math.log10(peak([a])) > 0, 'the tone peaks over 0 dB between its samples');
+    const r = M.truePeak([a, a.slice()], sr, -1);
+    assert(20 * Math.log10(peak(r.channels)) <= -0.98, 'held at -1 dBTP: ' + 20 * Math.log10(peak(r.channels)));
+    assert(Math.abs(r.channels[0][1000] - a[1000]) < 1e-7, 'the quiet part is untouched');
   });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
