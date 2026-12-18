@@ -40,7 +40,7 @@ async function analyse(x, opts = {}, progress = () => {}) {
     // a graphics card's arithmetic isn't always the CPU's: the first 30 s are worked out here as well, and the card's
     // answer is used only when it agrees (else the whole song is done here, and the app stops using the card)
     try {
-      progress(0.12, 'Checking the graphics card');
+      progress(0.12, 'Checking the beats from the graphics card');
       const s = await getSession(opts.modelDir || path.join(__dirname, 'app', 'models')), ort = s._ort;
       const f = Math.min(mel.frames, 1500 - 12), part = mel.data.subarray(0, f * 128);
       const L = await BC.runChunked(part, f, async inp => { const o = await s.run({ spect: new ort.Tensor('float32', inp, [1, 1500, 128]) }); return { beat: o.beat.data, down: o.downbeat.data }; });

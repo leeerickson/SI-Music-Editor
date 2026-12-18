@@ -45,7 +45,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     console.log('      mapped in', ((Date.now() - t0) / 1000).toFixed(1), 's:', JSON.stringify(s));
     assert.strictEqual(s.engine, 'beat-this'); assert(s.n > 75); assert(/12[34]\.\d BPM/.test(s.bpm));
     assert.strictEqual(await w.locator('#zoomLabel').innerText(), '2 eights', 'opens on about a quarter of the song (11 eights)');
-    assert.deepStrictEqual(await w.evaluate(() => window.steps), ['1', '2', '4', '5', '6', '7', '8'], 'every loading step in order (no model yet, so no learning step)');
+    assert.deepStrictEqual(await w.evaluate(() => window.steps), ['1', '2', '4', '5', '6', '7', '8'], 'every loading step in order (no model yet, so no learning step): ' + JSON.stringify(await w.evaluate(() => window.steps)));
     await w.click('#btnZoomAll'); assert.strictEqual(await w.locator('#zoomLabel').innerText(), 'Whole song');
     await w.click('#btnZoomAll'); assert.strictEqual(await w.locator('#zoomLabel').innerText(), '2 eights');
     await w.evaluate(() => { window.SME.view.zoom = 2; window.SME.refresh(); });
