@@ -2,6 +2,9 @@
 // built files with their licences listed in app/vendor/THIRD-PARTY-NOTICES.txt.
 //  - onnxruntime-web (MIT): runs the Beat This! model in the analysis process. Bundled with its onnxruntime-common
 //    dependency into one CommonJS file, plus its WebAssembly runtime.
+// Not made here: app/vendor/transformers (transformers.js 4.3.2 and its ONNX Runtime wasm, for the lyrics
+// transcriber), which build/get-model.js fetches from npm; and Signalsmith
+// Stretch and LAME (see THIRD-PARTY-NOTICES.txt, which this script would overwrite: add their notices back).
 const fs = require('fs'), path = require('path');
 const esbuild = require('esbuild');
 const root = path.join(__dirname, '..'), out = path.join(root, 'app', 'vendor', 'ort');

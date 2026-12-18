@@ -357,6 +357,48 @@ const refDir = path.join(R, 'test', 'ref');
     assert.strictEqual(searched.id, 42, 'the search result closest in length');
     assert.strictEqual((await Links.lyrics({ artist: 'X', title: 'Nothing like it', seconds: 100 })).none, true);
   });
+  await t('transcriber: picks the files for this computer, downloads (stoppable, goes on where it was), serves only its own files; cleans Whisper\'s words', async () => {
+    const Tx = require(path.join(R, 'transcriber.js')), Transcribe = require(path.join(R, 'app', 'js', 'transcribe.js'));
+    const fake = require('./fake-net.js'), tree = fake.HF_TREE;
+    const gpu = Tx.plan(tree, { f16: true }), cpu = Tx.plan(tree, { f16: false });
+    assert.deepStrictEqual(gpu.dtype, { encoder_model: 'fp16', decoder_model_merged: 'q4' }); assert.strictEqual(gpu.device, 'webgpu');
+    assert.deepStrictEqual(cpu.dtype, { encoder_model: 'q8', decoder_model_merged: 'q8' }); assert.strictEqual(cpu.device, 'wasm');
+    assert(gpu.files.some(f => f.path === 'onnx/encoder_model_fp16.onnx_data'), 'the weights next to the graph');
+    assert.deepStrictEqual(gpu.external, { 'encoder_model_fp16.onnx': 1, 'decoder_model_merged_q4.onnx': 0 });
+    assert(!gpu.files.some(f => /README|merged\.onnx$|^onnx\/decoder_model\.onnx$/.test(f.path)), 'nothing it does not need');
+    assert(gpu.files.some(f => f.path === 'tokenizer.json') && gpu.files.some(f => f.path === 'preprocessor_config.json'));
+    assert.strictEqual(gpu.total, gpu.files.reduce((a, f) => a + f.size, 0));
+    assert.throws(() => Tx.plan(tree.filter(f => !/decoder_model_merged/.test(f.path)), { f16: true }), /decoder/);
+    assert.throws(() => Tx.plan([]), /empty/);
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'sme-tx-'));
+    try {
+      // stopped part-way: nothing is installed, the finished files stay
+      const sig = { cancelled: false }; let calls = 0;
+      await assert.rejects(Tx.install(gpu, dir, { fetch: fake, signal: sig, onProgress: () => { if (++calls === 3) sig.cancelled = true; } }), /stopped/);
+      assert.strictEqual(Tx.state(dir).installed, false);
+      const before = fake.state.hf.length, prog = [];
+      const st = await Tx.install(gpu, dir, { fetch: fake, onProgress: p => prog.push(p) });
+      assert(st.installed && st.dtype.encoder_model === 'fp16');
+      assert(fake.state.hf.length - before < gpu.files.length, 'the files already there were not fetched again');
+      assert.strictEqual(prog[prog.length - 1].got, gpu.total);
+      const enc = Tx.serve(dir, '/v', 'sme-model://local/models/onnx-community/whisper-large-v3-turbo/onnx/encoder_model_fp16.onnx');
+      assert.strictEqual(fs.statSync(enc).size, 3000);
+      assert.strictEqual(Tx.serve(dir, '/v', 'sme-model://local/models/../settings.json'), null);
+      assert.strictEqual(Tx.serve(dir, '/v', 'sme-model://local/models/%2e%2e/%2e%2e/x'), null);
+      assert.strictEqual(Tx.serve(dir, '/v', 'sme-model://local/ort/../../main.js'), null);
+      assert.strictEqual(Tx.serve(dir, '/v', 'sme-model://local/ort/ort-wasm-simd-threaded.jsep.wasm'), path.resolve('/v', 'ort-wasm-simd-threaded.jsep.wasm'));
+      assert.strictEqual(Tx.serve(dir, '/v', 'sme-model://other/models/x'), null);
+      // a file changed on disk means it isn't installed any more
+      fs.writeFileSync(enc, 'x'); assert.strictEqual(Tx.state(dir).installed, false);
+      await Tx.remove(dir); assert(!fs.existsSync(path.join(dir, 'models')));
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    const lines = Transcribe.lines([
+      { text: ' ♪', timestamp: [0, 2] }, { text: ' (upbeat music)', timestamp: [2, 3] }, { text: ' Hello there ♪', timestamp: [3.004, 5] },
+      { text: ' Hello there', timestamp: [3.5, 5] }, { text: ' Thank you for watching.', timestamp: [9, 12] },
+      { text: ' la la la la la la la la la la la la la la', timestamp: [12, 20] }, { text: ' Late', timestamp: [70, null] }, { text: 'Second', timestamp: [6, 8] }], 60);
+    assert.deepStrictEqual(lines.map(l => [l.t, l.text]), [[3, 'Hello there'], [6, 'Second']]);
+    assert.strictEqual(Transcribe.chunkCount(25), 1); assert.strictEqual(Transcribe.chunkCount(180), 9);
+  });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

@@ -13,7 +13,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   const shots = process.env.SME_SHOTS; if (shots) fs.mkdirSync(shots, { recursive: true });
   const tab = async (w, name) => { await w.click(`#tabs button[data-tab=${name}]`); assert(!(await w.locator(`.tab-page[data-tab=${name}]`).isHidden()), name + ' tab shows'); };
   const shot = async (w, name) => { if (shots) await w.screenshot({ path: path.join(shots, name + '.png') }); };
-  const launch = () => electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1', SME_FAKE_NET: path.join(__dirname, 'fake-net.js'), SME_ACOUSTID_CLIENT: 'test-client', SME_NO_SPLASH: '1', SME_NO_AUTO_UPDATE: '1' } });
+  const launch = () => electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1', SME_FAKE_NET: path.join(__dirname, 'fake-net.js'), SME_ACOUSTID_CLIENT: 'test-client', SME_NO_SPLASH: '1', SME_NO_AUTO_UPDATE: '1', SME_FAKE_WHISPER: path.join(__dirname, 'whisper-fake-worker.mjs') } });
   await t('start-up splash shows, then hands over to the editor', async () => {
     const a = await electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1' } });
     await a.firstWindow();
@@ -393,6 +393,39 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert.strictEqual(await w.locator('#fxPreset').inputValue(), 'youtube', 'the effect settings were kept');
     assert(await w.locator('.lyr-line').count() > 0, 'the lyrics were kept');
     await app.close();
+  });
+  await t('transcriber: with no lyrics online it asks to download the Large transcriber, then writes the words on the counts', async () => {
+    const a = await launch(), x = await a.firstWindow(); x.on('pageerror', e => errors.push(e.message));
+    await x.waitForFunction(() => window.SME && window.SME.open, null, { timeout: 20000 });
+    await x.evaluate(f => window.SME.open(f), song);
+    await x.waitForFunction(() => window.SME.map && !document.getElementById('editor').hidden, null, { timeout: 30000 });
+    await tab(x, 'song');
+    assert(await x.locator('#lyrTx').isHidden(), 'no offer while there are timed lyrics');
+    await x.evaluate(() => window.SME.findLyrics({ artist: 'Nobody', title: 'No Such Song', seconds: 40 }));
+    await x.waitForSelector('#txGo', { timeout: 5000 });
+    assert(/Get the transcriber/.test(await x.locator('#txGo').innerText()));
+    await x.click('#txGo');
+    await x.waitForSelector('#txYes', { timeout: 5000 });
+    const ask = await x.locator('.tx-ask').innerText();
+    assert(/Download the Large transcriber\? \(\d+ MB\)/.test(ask) && /never sent anywhere/.test(ask), ask);
+    await x.evaluate(() => document.querySelector('#lyrPanel').scrollIntoView()); await shot(x, '20-transcriber-ask');
+    await x.click('#txYes');
+    await x.waitForFunction(() => window.SME.lyrics && window.SME.lyrics.transcribed, null, { timeout: 20000 });
+    const L = await x.evaluate(() => window.SME.lyrics.lines.map(l => [l.t, l.text]));
+    assert.deepStrictEqual(L.map(l => l[1]), ['Hold on to the sky', 'We dance till the morning', 'Turn it around'], JSON.stringify(L));
+    // the earlier tests cut the song, so only the lines in what's kept show
+    await x.waitForFunction(() => document.querySelectorAll('.lyr-line').length === window.SME.lyrPlaced.filter(p => p.text).length && document.querySelectorAll('.lyr-line').length > 0, null, { timeout: 5000 });
+    assert(/written down from the singing/.test(await x.locator('#lyrSrc').innerText()));
+    // only the files this computer needs came down, and they're kept
+    const st = await x.evaluate(() => window.sme.txState());
+    assert(st.installed && st.files.length > 5 && st.files.every(f => !/README|decoder_model\.onnx$|encoder_model\.onnx$/.test(f.path)), JSON.stringify(st.files.map(f => f.path)));
+    assert(/Write again/.test(await x.locator('#txGo').innerText()));
+    await shot(x, '21-transcribed-lyrics');
+    // removing it frees the space; the offer goes back to the download
+    await x.click('#txRemove');
+    await x.waitForFunction(() => /Get the transcriber/.test((document.getElementById('txGo') || {}).textContent || ''), null, { timeout: 5000 }).catch(async e => { throw new Error(e.message + ' | ' + await x.locator('#lyrTx').innerText()); });
+    assert(!(await x.evaluate(() => window.sme.txState())).installed);
+    await a.close();
   });
   await t('updates: a newer build on GitHub is offered with Download (drafts and other tags are skipped); tooltips', async () => {
     const app2 = await launch(), w2 = await app2.firstWindow();

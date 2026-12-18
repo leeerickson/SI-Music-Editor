@@ -572,33 +572,133 @@
     const song = S.song, r = await api.findLyrics(q);
     if (S.song !== song) return;
     if (r.error) { $('lyrInfo').innerHTML = `<b>Couldn't get the lyrics:</b> ${esc(r.error)}`; return; }
-    if (r.none) { S.lyrics = { none: true, title: q.title }; save(); if (!S.opening) showLyrics(); return; }
-    S.lyrics = { ...r, lines: Lyrics.parse(r.synced), shift: 0 }; save();
+    if (r.none) { if (!(S.lyrics && S.lyrics.transcribed)) { S.lyrics = { none: true, title: q.title }; save(); } if (!S.opening) showLyrics(); return; }
+    // words the transcriber wrote down give way to timed lyrics from LRCLIB, but not to untimed ones
+    if (S.lyrics && S.lyrics.transcribed && !Lyrics.parse(r.synced).length) { if (!S.opening) showLyrics(); return; }
+    useLyrics({ ...r, lines: Lyrics.parse(r.synced), shift: 0 });
+  }
+  function useLyrics(L) {
+    S.lyrics = L; save();
     if (S.opening) { lyricsWhileOpening = true; return; }   // placed when the song has opened
     placeLyrics(); showLyrics(); draw();
     // words help find the sections (a chorus comes back with the same words): find them again, unless the teacher named them
     if (S.secAuto && S.lyrics.lines.length) { const ns = autoSections(); if (JSON.stringify(ns) !== JSON.stringify(S.sections)) change(S.srcMap, S.edit, 'name the sections from the lyrics', true, ns, SEC_VERSION); }
   }
+  const lyricsFrom = L => L.transcribed ? 'written down from the singing on this computer, so some words may be wrong' : `${L.artist} – ${L.title}, from LRCLIB`;
   function placeLyrics() {
     S.lyrPlaced = S.lyrics && S.lyrics.lines && S.lyrics.lines.length && S.srcMap ? Lyrics.place(S.lyrics.lines, S.srcMap, S.edit, S.lyrics.shift || 0, S.song.src.duration) : [];
   }
   let lyrNow = -1;
   function showLyrics() {
     const L = S.lyrics, panel = $('lyrPanel');
-    panel.hidden = !L; if (!L) return;
+    panel.hidden = !S.song; if (!S.song) return;
+    txOffer();
+    if (!L) {
+      $('lyrSrc').textContent = ''; $('lyrShiftInfo').textContent = ''; $('lyrEarlier').hidden = $('lyrLater').hidden = true; $('lyrList').innerHTML = '';
+      $('lyrInfo').textContent = 'No lyrics yet. When the song is identified (Find the song, above), its timed lyrics are looked up online.';
+      return;
+    }
     const shift = L.shift || 0;
-    $('lyrSrc').textContent = L.none ? '' : `${L.artist} – ${L.title}, from LRCLIB`;
+    $('lyrSrc').textContent = L.none ? '' : lyricsFrom(L);
     $('lyrShiftInfo').textContent = shift ? `moved ${shift > 0 ? 'later' : 'earlier'} by ${Math.abs(shift).toFixed(1)} s` : '';
     const timed = L.lines && L.lines.length;
     $('lyrEarlier').hidden = $('lyrLater').hidden = !timed;
-    if (L.none) { $('lyrInfo').innerHTML = `<b>No lyrics found</b> for “${esc(L.title)}” in LRCLIB.`; $('lyrList').innerHTML = ''; return; }
+    if (L.none) { $('lyrInfo').innerHTML = `<b>No lyrics found</b>${L.title ? ` for “${esc(L.title)}”` : ''} in LRCLIB.`; $('lyrList').innerHTML = ''; return; }
     if (L.instrumental) { $('lyrInfo').textContent = 'LRCLIB lists this song as instrumental.'; $('lyrList').innerHTML = ''; return; }
     if (!timed) { $('lyrInfo').textContent = 'These lyrics aren\'t timed, so they can\'t be placed on the counts.'; $('lyrList').innerHTML = `<div class="lyr-plain">${esc(L.plain)}</div>`; return; }
     const off = L.duration && Math.abs(L.duration - S.song.src.duration) > 2;
     $('lyrInfo').innerHTML = (off ? `<b>This recording is ${Math.abs(L.duration - S.song.src.duration).toFixed(0)} s ${L.duration > S.song.src.duration ? 'shorter' : 'longer'} than the one the lyrics were timed to</b>, so the lines may sit early or late: play a line and use Earlier or Later. ` : '')
+      + (L.transcribed ? `${L.lines.length} lines written down from the singing. Check them against the song: Whisper can mishear sung words. ` : '')
       + 'Each line is shown on the count it starts on. Click a line to play from it.';
     $('lyrList').innerHTML = S.lyrPlaced.map((p, i) => p.text ? `<button class="lyr-line" data-i="${i}"><span class="at">${p.eight ? `Eight ${p.eight} · ${p.count}` : Lyrics.fmt(p.t)}</span><span>${esc(p.text)}</span></button>` : '').join('');
     lyrNow = -1;
+  }
+  // ---------- the "Large" transcriber: the words written down from the singing, on this computer ----------
+  // Offered when the song isn't identified or has no timed lyrics online. It's a big download (Whisper large-v3-turbo),
+  // so it is fetched only when the teacher says so; then it runs in a worker (graphics card if it can, else the CPU).
+  let txJob = null;
+  const gb = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`;
+  const needsWords = () => { const L = S.lyrics; return !L || L.none || L.instrumental || !(L.lines && L.lines.length) || L.transcribed; };
+  async function gpuF16() {
+    try { const a = navigator.gpu && await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); return !!(a && a.features.has('shader-f16')); }
+    catch (_) { return false; }
+  }
+  function txBox(html) { const b = $('lyrTx'); b.hidden = !html; b.innerHTML = html || ''; }
+  async function txOffer() {
+    if (txJob) return;
+    if (!S.song || !needsWords()) { txBox(''); return; }
+    const song = S.song, st = await api.txState();
+    if (S.song !== song || txJob) return;
+    if (st.downloading) { txBox('<div class="tx-row"><div>The transcriber is downloading…</div></div>'); return; }
+    const again = S.lyrics && S.lyrics.transcribed;
+    txBox(`<div class="tx-row"><div class="tx-text"><b>${again ? 'Write the words down again' : 'Write the words down from the singing'}</b>
+      <div class="muted">${st.installed
+        ? `The Large transcriber listens to the song on this computer and puts each sung line on its count.`
+        : `Uses the Large transcriber (a one-time download). It runs on this computer: the song never leaves it.`}</div></div>
+      <button class="btn ${again ? '' : 'primary '}small" id="txGo" title="${st.installed ? 'Listen to the singing and write the lyrics on the counts' : 'Download the Large transcriber, then write the lyrics'}">${!st.installed ? 'Get the transcriber…' : again ? 'Write again' : 'Write the lyrics'}</button>
+      ${st.installed ? `<button class="linkbtn" id="txRemove" title="Delete the transcriber from this computer (you can download it again any time)">Remove it (${gb(st.total || 0)})</button>` : ''}</div>`);
+    $('txGo').onclick = () => st.installed ? transcribe() : txAsk();
+    if ($('txRemove')) $('txRemove').onclick = async () => { const r = await api.txRemove(); if (r.error) txBox(`<div class="tx-row"><b>Couldn't remove it:</b> ${esc(r.error)}</div>`); else txOffer(); };
+  }
+  async function txAsk() {
+    txBox('<div class="tx-row">Asking Hugging Face how big the transcriber is…</div>');
+    const f16 = await gpuF16(), p = await api.txPlan({ f16 });
+    if (p.error) { txBox(`<div class="tx-row"><div><b>Couldn't reach the transcriber's download:</b> ${esc(p.error)}</div><button class="btn small" id="txBack">OK</button></div>`); $('txBack').onclick = txOffer; return; }
+    txBox(`<div class="tx-ask"><b>Download the Large transcriber? (${gb(p.total)})</b>
+      <p>It is OpenAI's Whisper large-v3-turbo, a speech-to-text model, from Hugging Face. It is downloaded once and kept on this
+      computer, and it runs here: the song is never sent anywhere. ${f16 ? 'Your graphics card will run it, so a song takes about a minute.' : 'This computer will run it on the processor, which can take several minutes a song.'}
+      Sung words are harder than speech, so check what it writes.</p>
+      <div class="tx-acts"><button class="btn primary small" id="txYes">Download (${gb(p.total)})</button><button class="btn small" id="txNo">Not now</button></div></div>`);
+    $('txNo').onclick = txOffer;
+    $('txYes').onclick = () => txDownload(f16);
+  }
+  async function txDownload(f16) {
+    txJob = { download: true };
+    txBox(`<div class="tx-row"><div class="tx-text"><b>Downloading the Large transcriber…</b> <span id="txPct">0%</span><progress id="txBar" max="1" value="0"></progress></div><button class="btn small" id="txStop">Stop</button></div>`);
+    $('txStop').onclick = () => api.txCancel();
+    const off = api.onTxProgress(pr => { if ($('txBar')) { const f = pr.total ? pr.got / pr.total : 0; $('txBar').value = f; $('txPct').textContent = `${Math.floor(f * 100)}% of ${gb(pr.total)}`; } });
+    const r = await api.txInstall({ f16 });
+    off(); txJob = null;
+    if (r.error) { txBox(`<div class="tx-row"><div>${r.cancelled ? 'Download stopped. What came down is kept, so the next try goes on from there.' : `<b>The download didn't finish:</b> ${esc(r.error)}`}</div><button class="btn small" id="txBack">OK</button></div>`); $('txBack').onclick = txOffer; return; }
+    transcribe();
+  }
+  async function transcribe() {
+    const song = S.song; if (!song || txJob) return;
+    const st = await api.txState();
+    if (!st.installed) { txOffer(); return; }
+    txJob = { song };
+    const say = (html, stop = true) => { txBox(`<div class="tx-row"><div class="tx-text">${html}</div>${stop ? '<button class="btn small" id="txStop">Stop</button>' : ''}</div>`); if (stop) $('txStop').onclick = () => txEnd('Stopped.'); };
+    say('<b>Getting the song ready for the transcriber…</b>');
+    // Whisper listens to 16 kHz mono: the whole original song (lyrics are kept in the song's own time and follow the edits)
+    const src = song.src, n = Math.ceil(src.duration * 16000);
+    const off = new OfflineAudioContext(1, n, 16000), node = off.createBufferSource();
+    node.buffer = src; node.connect(off.destination); node.start();
+    const audio = (await off.startRendering()).getChannelData(0);
+    if (S.song !== song || !txJob) return;
+    const total = Transcribe.chunkCount(src.duration);
+    const w = txJob.worker = new Worker(st.fakeWorker || 'js/whisper-worker.mjs', { type: 'module' });
+    const big = new Map();
+    w.onmessage = ({ data: m }) => {
+      if (S.song !== song) { txEnd(); return; }
+      if (m.type === 'load') { big.set(m.file, m.progress); const v = [...big.values()]; say(`<b>Loading the transcriber…</b> ${Math.round(v.reduce((a, x) => a + x, 0) / v.length)}%`); }
+      else if (m.type === 'listen') say(`<b>Listening to the singing…</b> part ${Math.min(m.done + 1, m.total)} of ${m.total}<progress max="${m.total}" value="${m.done}"></progress>`);
+      else if (m.type === 'error') txEnd(`<b>The transcriber stopped:</b> ${esc(m.error)}`);
+      else if (m.type === 'done') {
+        const lines = Transcribe.lines(m.chunks, src.duration);
+        txEnd(lines.length ? '' : 'The transcriber heard no singing it could write down.');
+        if (!lines.length) return;
+        const f = S.found || {};
+        useLyrics({ transcribed: true, artist: f.artist || '', title: f.title || '', lines, shift: 0, duration: src.duration, model: st.model });
+      }
+    };
+    w.onerror = e => txEnd(`<b>The transcriber couldn't start:</b> ${esc(e.message || 'unknown error')}`);
+    w.postMessage({ type: 'run', model: st.model, device: st.device, dtype: st.dtype, external: st.external, audio, seconds: src.duration, chunks: total }, [audio.buffer]);
+  }
+  function txEnd(msg) {
+    if (txJob && txJob.worker) txJob.worker.terminate();
+    txJob = null;
+    if (msg) { txBox(`<div class="tx-row"><div>${msg}</div><button class="btn small" id="txBack">OK</button></div>`); $('txBack').onclick = txOffer; }
+    else txOffer();
   }
   function lyricsTick(t) {
     if (!S.lyrPlaced || !S.lyrPlaced.length) return;
@@ -1221,7 +1321,7 @@
     // at another speed every time is stretched, so the sheet matches the saved song
     const r = rate(), m = { ...S.map, beats: S.map.beats.map(b => b / r) }, lp = (S.lyrPlaced || []).map(p => ({ ...p, t: p.t / r }));
     await api.saveText(S.song.name.replace(/\.[^.]+$/, '') + ' counts.txt', Counts.asText(m, S.song.name) + (Math.abs(r - 1) > 0.001 ? `\nSpeed: ${Math.round(r * 100)}% (times are for the song at this speed)\n` : '')
-      + (lp.length ? `\n\nLyrics (${S.lyrics.artist} – ${S.lyrics.title}, LRCLIB)\n${Lyrics.asText(lp)}\n` : ''));
+      + (lp.length ? `\n\nLyrics (${S.lyrics.transcribed ? 'written down from the singing; check the words' : `${S.lyrics.artist} – ${S.lyrics.title}, LRCLIB`})\n${Lyrics.asText(lp)}\n` : ''));
   }
   document.addEventListener('keydown', e => {
     if (e.target.matches('input[type=text],textarea')) return;
@@ -1307,5 +1407,5 @@
   window.addEventListener('resize', draw);
   S.fingerprintSong = fingerprintSong; S.findLinks = findLinks; S.showFound = showFound;
   S.sec = sec; S.makeFit = makeFit; S.useFit = useFit; S.secRuns = secRuns; S.fitOptions = () => fitOptions;
-  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.saveMp3 = saveMp3; S.saveDance = saveDance; S.saveProject = saveProject; S.showTab = showTab; S.findLyrics = findLyrics; S.fxReady = () => fxReady; S.fxApply = fxApply; S.stretchRender = async () => Effects.stretchOffline(S.song.rendered, S.song.src.sampleRate, rate(), STRETCH); S.setSpeed = setSpeed; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
+  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.saveMp3 = saveMp3; S.saveDance = saveDance; S.saveProject = saveProject; S.showTab = showTab; S.findLyrics = findLyrics; S.transcribe = transcribe; S.txOffer = txOffer; S.fxReady = () => fxReady; S.fxApply = fxApply; S.stretchRender = async () => Effects.stretchOffline(S.song.rendered, S.song.src.sampleRate, rate(), STRETCH); S.setSpeed = setSpeed; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
 })();

@@ -41,3 +41,18 @@ GNU Library General Public License, version 2 or later (LGPL). Copyright (c) 199
 (Mike Cheng, Mark Taylor, Robert Hegemann, Gabriel Bouvigne, Alexander Leidinger, Takehiro Tominaga and many others).
 Built unchanged from the release lame-3.100.tar.gz (SHA-256 ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e)
 with the small C wrapper tools/mp3/si-mp3.c by tools/mp3/build.sh; anyone can rebuild or replace the module that way.
+
+--------------------------------------------------------------------------------
+transformers.js 4.3.2 (app/vendor/transformers/transformers.min.js)
+https://github.com/huggingface/transformers.js
+Apache License 2.0, full text in app/vendor/transformers/LICENSE-transformers.txt.
+Copyright Hugging Face. Used unchanged (the npm package's dist/transformers.min.js).
+
+ONNX Runtime Web 1.31.0-dev.20260914-8d85527a0 (app/vendor/transformers/ort-wasm-simd-threaded.jsep.mjs / .wasm,
+also built into transformers.min.js)
+https://github.com/microsoft/onnxruntime
+MIT License. Copyright (c) Microsoft Corporation.
+
+Whisper large-v3-turbo (downloaded by the app only when the teacher asks, not shipped)
+https://github.com/openai/whisper, ONNX form from https://huggingface.co/onnx-community/whisper-large-v3-turbo
+MIT License. Copyright (c) 2022 OpenAI.

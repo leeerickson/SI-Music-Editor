@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: data:; font-src 'self'; connect-src 'self' blob: data:; worker-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: data:; font-src 'self'; connect-src 'self' blob: data: sme-model:; worker-src 'self'">
 <title>SI Music Editor</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -164,6 +164,7 @@
         <button class="btn small" id="lyrLater" title="Lyrics come too early: move every line later (Shift: a whole second)">Later</button>
       </div>
       <div id="lyrInfo" class="muted lyr-info"></div>
+      <div id="lyrTx" class="lyr-tx" hidden></div>
       <div id="lyrList" class="lyr-list"></div>
     </div>
     </div>
@@ -262,6 +263,7 @@
 <script src="js/chromaprint.js"></script>
 <script src="js/effects.js"></script>
 <script src="js/lyrics.js"></script>
+<script src="js/transcribe.js"></script>
 <script src="js/mp3.js"></script>
 <script src="js/dance.js"></script>
 <script src="js/tips.js"></script>

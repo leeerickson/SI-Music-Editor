@@ -1,6 +1,6 @@
 // SI Music Editor: Electron main process. Window, menus, file dialogs, the analysis cache, and the beat model
 // (run in a utility process so a 20-second analysis never freezes the window).
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, utilityProcess, net } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, utilityProcess, net, protocol } = require('electron');
 const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const pkg = require('./package.json');
 const Links = require('./songlinks.js');
@@ -8,6 +8,11 @@ const Links = require('./songlinks.js');
 const AUDIO_EXT = ['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'aif', 'aiff', 'wma', 'webm'];
 const PROJECT_EXT = 'simusic';   // an SI Music Editor project: the song's place and everything done to it, never the music
 const Zip = require('./zipfile.js');
+const Tx = require('./transcriber.js');
+// sme-model:// serves the transcriber's downloaded files and its WebAssembly to the page (fetch can't read file://)
+protocol.registerSchemesAsPrivileged([{ scheme: 'sme-model', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
+// lets the transcriber use more than one CPU core when there's no suitable graphics card
+app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer');
 let win = null, analyser = null;
 const cacheDir = () => { const d = path.join(app.getPath('userData'), 'songs'); fs.mkdirSync(d, { recursive: true }); return d; };
 
@@ -314,9 +319,49 @@ ipcMain.handle('update:install', async () => {
   return { ok: true };
 });
 ipcMain.handle('update:page', () => update.found && openOut(update.found.page));
+/* ---------- the "Large" transcriber (transcriber.js), downloaded when the teacher asks ---------- */
+const txDir = () => process.env.SME_TX_DIR || path.join(app.getPath('userData'), 'transcriber');
+const txVendor = path.join(__dirname, 'app', 'vendor', 'transformers');
+const tx = { busy: null };
+ipcMain.handle('tx:state', () => ({ ...Tx.state(txDir()), downloading: !!tx.busy,
+  fakeWorker: process.env.SME_FAKE_WHISPER ? require('url').pathToFileURL(process.env.SME_FAKE_WHISPER).href : null }));
+ipcMain.handle('tx:plan', safe(async (opts) => {
+  const res = await webFetch(Tx.treeUrl(), { headers: { 'User-Agent': 'SI-Music-Editor' } });
+  if (!res.ok) return { error: `Hugging Face answered ${res.status}.` };
+  return Tx.plan(JSON.parse(await res.text()), { f16: !!(opts && opts.f16) });
+}));
+ipcMain.handle('tx:install', safe(async (opts) => {
+  if (tx.busy) return { error: 'Already downloading.' };
+  const res = await webFetch(Tx.treeUrl(), { headers: { 'User-Agent': 'SI-Music-Editor' } });
+  if (!res.ok) return { error: `Hugging Face answered ${res.status}.` };
+  const p = Tx.plan(JSON.parse(await res.text()), { f16: !!(opts && opts.f16) });
+  tx.busy = { cancelled: false };
+  try {
+    return await Tx.install(p, txDir(), { fetch: webFetch, signal: tx.busy,
+      onProgress: pr => win && !win.isDestroyed() && win.webContents.send('tx:progress', pr) });
+  } catch (e) { return { error: e.message, cancelled: !!e.cancelled }; }
+  finally { tx.busy = null; }
+}));
+ipcMain.handle('tx:cancel', () => { if (tx.busy) tx.busy.cancelled = true; });
+ipcMain.handle('tx:remove', safe(async () => { if (tx.busy) return { error: 'Still downloading.' }; await Tx.remove(txDir()); return { ok: true }; }));
+function serveModelFiles() {
+  const { Readable } = require('stream');
+  protocol.handle('sme-model', async (req) => {
+    const file = Tx.serve(txDir(), txVendor, req.url);
+    const cors = { 'Access-Control-Allow-Origin': '*' };
+    if (!file) return new Response('not here', { status: 404, headers: cors });
+    let st; try { st = await fs.promises.stat(file); } catch (_) { return new Response('not here', { status: 404, headers: cors }); }
+    if (!st.isFile()) return new Response('not here', { status: 404, headers: cors });
+    const type = file.endsWith('.wasm') ? 'application/wasm' : file.endsWith('.mjs') ? 'text/javascript' : file.endsWith('.json') ? 'application/json' : 'application/octet-stream';
+    const headers = { ...cors, 'Content-Type': type, 'Content-Length': String(st.size) };
+    if (req.method === 'HEAD') return new Response(null, { status: 200, headers });
+    return new Response(Readable.toWeb(fs.createReadStream(file)), { status: 200, headers });
+  });
+}
 ipcMain.handle('app:info', () => ({ version: pkg.version, build: buildInfo(), platform: process.platform }));
 
 app.whenReady().then(() => {
+  serveModelFiles();
   buildMenu(); createWindow();
   const arg = process.argv.slice(app.isPackaged ? 1 : 2).find(a => [...AUDIO_EXT, PROJECT_EXT].includes(path.extname(a).slice(1).toLowerCase()));
   if (arg) win.webContents.once('did-finish-load', () => send('open-file', path.resolve(arg)));

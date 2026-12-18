@@ -1,7 +1,7 @@
 {
   "name": "si-music-editor",
   "productName": "SI Music Editor",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "updates": { "github": "leeerickson/SI-Music-Editor", "tagPrefix": "v" },
   "acoustid": { "client": "gkkUQWdz8Q" },
   "description": "A music editor for dance teachers: beat-mapped counts of 8, cuts and moves that keep the count, Audio Fixer and Mid Verb.",
@@ -46,6 +46,7 @@
       "analyser.js",
       "songlinks.js",
       "zipfile.js",
+      "transcriber.js",
       "package.json",
       "app/**/*",
       "!app/models/*.part"

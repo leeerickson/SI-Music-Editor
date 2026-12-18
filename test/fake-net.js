@@ -1,7 +1,7 @@
 /* SI Music Editor tests: canned web answers for songlinks.js (AcoustID, iTunes Search, Odesli), so the tests never
  * go online. Used by test/unit-test.js and, through SME_FAKE_NET, by the app test. The data is made up. */
 'use strict';
-const state = { approved: false, calls: [] };
+const state = { approved: false, calls: [], hf: [] };
 const json = (body, status = 200) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) });
 const SONG = { trackName: 'Rodeo In Space', artistName: 'The Test Band', collectionName: 'Made Up', trackViewUrl: 'https://music.apple.com/us/album/rodeo-in-space/1?i=2',
   artworkUrl100: '', trackPrice: 1.29, currency: 'USD', trackTimeMillis: 150000, trackExplicitness: 'notExplicit' };
@@ -14,6 +14,19 @@ const ODESLI = {
     youtube: { url: 'https://www.youtube.com/watch?v=test' },
   },
 };
+const HF_TREE = [
+  { type: 'directory', path: 'onnx' },
+  ...['README.md', 'added_tokens.json', 'config.json', 'generation_config.json', 'merges.txt', 'normalizer.json', 'preprocessor_config.json',
+    'special_tokens_map.json', 'tokenizer.json', 'tokenizer_config.json', 'vocab.json'].map((p, i) => ({ type: 'file', path: p, size: 200 + i * 37 })),
+  ...[['encoder_model.onnx', 9000], ['encoder_model_fp16.onnx', 3000], ['encoder_model_fp16.onnx_data', 70000], ['encoder_model_quantized.onnx', 4000],
+    ['decoder_model_merged.onnx', 8000], ['decoder_model_merged_q4.onnx', 5000], ['decoder_model_merged_quantized.onnx', 6000], ['decoder_model.onnx', 7000]]
+    .map(([p, n]) => ({ type: 'file', path: 'onnx/' + p, size: n, lfs: { size: n } })),
+];
+// a file's made-up bytes: JSON files are JSON, the rest a pattern that names the file
+function hfBytes(f) {
+  if (/\.json$/.test(f.path)) { const s = JSON.stringify({ file: f.path, pad: '' }); return Buffer.from(s.slice(0, -2) + ' '.repeat(f.size - s.length) + '"}'); }
+  const b = Buffer.alloc(f.size); for (let i = 0; i < f.size; i++) b[i] = (i * 7 + f.path.length) & 255; return b;
+}
 async function fetchFake(url, opts = {}) {
   const u = new URL(url), body = opts.body ? new URLSearchParams(String(opts.body)) : null;
   state.calls.push(u.host + u.pathname);
@@ -40,6 +53,14 @@ async function fetchFake(url, opts = {}) {
     return json({ resultCount: 1, results: term.includes('rodeo') ? [SONG] : [] });
   }
   if (u.host === 'api.song.link') return json(ODESLI);
+  // Hugging Face: a made-up Whisper with the file names transformers.js models use (tiny sizes)
+  if (u.host === 'huggingface.co') {
+    if (u.pathname === '/api/models/onnx-community/whisper-large-v3-turbo/tree/main') return json(HF_TREE);
+    const m = u.pathname.match(/^\/onnx-community\/whisper-large-v3-turbo\/resolve\/main\/(.+)$/);
+    const f = m && HF_TREE.find(x => x.type === 'file' && x.path === decodeURIComponent(m[1]));
+    if (f) { state.hf.push(f.path); return new Response(hfBytes(f)); }
+    return json({ error: 'Entry not found' }, 404);
+  }
   if (u.host === 'lrclib.net') {
     const lrc = { id: 42, trackName: 'Rodeo In Space', artistName: 'The Test Band', albumName: 'Made Up', duration: 40, instrumental: false,
       plainLyrics: 'Up in the sky\nWe ride tonight', syncedLyrics: '[00:02.00] Up in the sky\n[00:06.00] We ride tonight\n[00:10.00] Count it in\n[00:20.00] Round we go\n[00:30.00] Space rodeo\n[00:38.00]' };
@@ -50,3 +71,4 @@ async function fetchFake(url, opts = {}) {
 }
 module.exports = fetchFake;
 module.exports.state = state;
+module.exports.HF_TREE = HF_TREE;
