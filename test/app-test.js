@@ -316,9 +316,11 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(/later by 1\.0 s/.test(await w.locator('#lyrShiftInfo').innerText()));
     await w.click('#lyrEarlier', { modifiers: ['Shift'] });
     await w.locator('.lyr-line').first().click();
-    await w.waitForFunction(() => document.querySelectorAll('.lyr-line.now').length === 1, null, { timeout: 5000 }).catch(() => {});
+    // wait until the music has reached the line (a line lit from before doesn't count)
+    const lit = () => w.waitForFunction(() => window.SME.now() >= window.SME.lyrPlaced[0].t && document.querySelectorAll('.lyr-line.now').length === 1, null, { timeout: 8000 }).catch(() => {});
+    await lit();
     // a busy test machine can leave the audio clock stalled at the first play: click once more
-    if (await w.locator('.lyr-line.now').count() !== 1) { await w.locator('.lyr-line').first().click(); await w.waitForFunction(() => document.querySelectorAll('.lyr-line.now').length === 1, null, { timeout: 8000 }).catch(() => {}); }
+    if (await w.locator('.lyr-line.now').count() !== 1) { await w.locator('.lyr-line').first().click(); await lit(); }
     assert(await w.locator('.lyr-line.now').count() === 1, 'the playing line is lit: ' + JSON.stringify(await w.evaluate(() => ({ now: window.SME.now(), lines: window.SME.lyrPlaced.slice(0, 3).map(p => p.t), playing: window.SME.isPlaying(), audio: window.SME.audioState(), undo: window.SME.undo.map(u => u.label).slice(-4), mode: window.SME.mode, word: window.SME.word, log: (window.SME_PLAYLOG || []).slice(-6) })))); await w.evaluate(() => window.SME.stop());
     await w.evaluate(() => { const S = window.SME; S.view.zoom = 3; S.view.start = 0; S.refresh(); document.querySelector('main').scrollTo(0, 0); });
     // the lyrics lane: every line as a bar along the bottom of the counts, in the edited song's time

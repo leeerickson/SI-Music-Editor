@@ -235,6 +235,7 @@
     s.buffer = S.song.src; s.connect(off.destination); s.start();
     const mono = (await off.startRendering()).getChannelData(0);
     const r = await api.analyse(mono, { engine: engine || 'auto' });
+    showBusy('Mapping the beats', 1, 'Counting the eights'); await painted();   // the counts step always shows, however fast the beats came
     S.engine = r.engine; S.note = r.note;
     S.srcMap = { beats: r.beats, strength: r.strength, isDown: r.isDown, meter: r.meter, anchors: r.anchors };
     S.detected = Counts.clone(S.srcMap);
