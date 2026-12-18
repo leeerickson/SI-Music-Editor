@@ -75,6 +75,8 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await shot(w, '04-selection');
   });
   await t('zoom shows more eights', async () => {
+    if (await w.locator('#zoomLabel').innerText() !== '4 eights') await w.click('#btnZoomAll');   // back to where the counts start
+    assert.strictEqual(await w.locator('#zoomLabel').innerText(), '4 eights');
     await w.click('#btnZoomOut'); assert.strictEqual(await w.locator('#zoomLabel').innerText(), '8 eights');
     await w.click('#btnZoomIn');
     await w.click('#btnZoomAll'); assert.strictEqual(await w.locator('#zoomLabel').innerText(), 'Whole song');
