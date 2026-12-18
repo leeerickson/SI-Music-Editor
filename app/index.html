@@ -52,7 +52,7 @@
     <span class="chip" id="chipMeter"></span>
     <span class="chip" id="chipKey" title="The song's main key"></span>
   </div>
-  <button class="btn primary" id="btnOpen"><svg><use href="#i-folder-open"/></svg>Open song</button>
+  <button class="btn primary" id="btnOpen" title="Open a song or a saved project. You can also drop a file on the window (Ctrl O)"><svg><use href="#i-folder-open"/></svg>Open song</button>
 </header>
 
 <div class="update-card" id="updCard" hidden role="status">
@@ -117,9 +117,9 @@
         </div>
         <div class="spacer"></div>
         <label class="toggle" title="A click on every beat, louder on the 1"><input type="checkbox" id="chkClick"><span><svg><use href="#i-metronome"/></svg>Count-along click</span></label>
-        <label class="mini">Click<input type="range" id="clickVol" min="0" max="1" step="0.01" value="0.6"></label>
+        <label class="mini" title="How loud the count-along click is">Click<input type="range" id="clickVol" min="0" max="1" step="0.01" value="0.6"></label>
         <label class="mini speed" title="Faster or slower without changing the key (double-click for normal speed). The saved song uses it too.">Speed<input type="range" id="speed" min="0.5" max="1.5" step="0.01" value="1"><output id="speedOut" class="mono">100%</output></label>
-        <label class="mini">Music<input type="range" id="musicVol" min="0" max="1" step="0.01" value="0.9"></label>
+        <label class="mini" title="How loud the music plays here (the saved song is not changed)">Music<input type="range" id="musicVol" min="0" max="1" step="0.01" value="0.9"></label>
       </div>
     </div>
 
@@ -136,12 +136,12 @@
       <p class="muted" id="fixHint">Click a beat to pick it. Every count of 8 is a coloured block; the 1s are the tall lines.</p>
       <div class="tempo" id="tempoInfo"></div>
       <div class="fix-grid">
-        <button class="btn fix" id="fxOne" disabled><b>This is the 1</b><span>Shift every count so the picked beat is a 1</span><kbd>1</kbd></button>
-        <button class="btn fix" id="fxRestart" disabled><b>Restart the count here</b><span>The count starts again at the picked beat; earlier counts stay</span></button>
-        <button class="btn fix" id="fxDouble"><b>Double time</b><span>Counting too slowly: add a beat between every two</span></button>
-        <button class="btn fix" id="fxHalf"><b>Half time</b><span>Counting too fast: keep every other beat</span></button>
-        <button class="btn fix" id="fxSteady"><b>Steady tempo</b><span>For studio and click-track music: an even grid</span></button>
-        <button class="btn fix" id="fxReset"><b>Back to the first mapping</b><span>Undo all count fixes</span></button>
+        <button class="btn fix" id="fxOne" disabled title="Click a beat on the counts first, then press this to make it a 1 (1)"><b>This is the 1</b><span>Shift every count so the picked beat is a 1</span><kbd>1</kbd></button>
+        <button class="btn fix" id="fxRestart" disabled title="Click a beat first. Use it where the song adds or drops a beat or two, so the count starts over there"><b>Restart the count here</b><span>The count starts again at the picked beat; earlier counts stay</span></button>
+        <button class="btn fix" id="fxDouble" title="The counts go by too slowly for how you count this song: put a count on every half beat"><b>Double time</b><span>Counting too slowly: add a beat between every two</span></button>
+        <button class="btn fix" id="fxHalf" title="The counts race by: count every other beat instead"><b>Half time</b><span>Counting too fast: keep every other beat</span></button>
+        <button class="btn fix" id="fxSteady" title="Lock the counts to an even grid. Best for studio music made to a click. Select some eights first to steady only those"><b>Steady tempo</b><span>For studio and click-track music: an even grid</span></button>
+        <button class="btn fix" id="fxReset" title="Throw away every count fix and go back to the counts the app found"><b>Back to the first mapping</b><span>Undo all count fixes</span></button>
       </div>
     </div>
     </div>
@@ -152,7 +152,7 @@
         <button class="btn" id="findId" title="Identify the song from the music itself (AcoustID)"><svg><use href="#i-music"/></svg>Identify this song</button>
         <span class="muted">or</span>
         <input type="text" id="findQ" placeholder="Paste a Spotify link, or type the artist and song name" spellcheck="false">
-        <button class="btn" id="findGo">Find where to buy it</button>
+        <button class="btn" id="findGo" title="Look up the song in the music stores (Enter)">Find where to buy it</button>
       </div>
       <div id="findInfo" class="find-info muted"></div>
       <div id="findOut" class="find-out" hidden></div>
@@ -191,7 +191,7 @@
     <div class="panel fitp">
       <div class="panel-head"><h3>Fit to a length</h3></div>
       <div class="fit-row">
-        <label class="fit-in">Run time <input type="text" id="fitTime" class="mono" placeholder="2:30" spellcheck="false"></label>
+        <label class="fit-in" title="Type how long the routine is, like 2:30. The app offers ways to cut the song to that length, on the counts">Run time <input type="text" id="fitTime" class="mono" placeholder="2:30" spellcheck="false"></label>
         <button class="btn primary" id="fitGo" title="Make the edit: whole sections and 8-counts, on the beat, keeping the key">Make it fit</button>
         <span id="fitInfo" class="muted"></span>
       </div>
@@ -206,15 +206,15 @@
       </div>
       <div class="fx-grid">
         <div class="fx-card" id="fxFixer">
-          <div class="fx-top"><label class="toggle"><input type="checkbox" id="fxFixerOn"><span><svg><use href="#i-sparkles"/></svg>SI Audio Fixer</span></label>
+          <div class="fx-top"><label class="toggle" title="Turn SI Audio Fixer on or off: it evens out the sound, adds weight and air, and keeps it loud without distorting"><input type="checkbox" id="fxFixerOn"><span><svg><use href="#i-sparkles"/></svg>SI Audio Fixer</span></label>
             <select id="fxPreset" title="The plugin's own presets"></select><span class="muted fx-pdesc" id="fxPresetDesc"></span>
             <div class="spacer"></div>
-            <div class="seg" id="fxView"><button class="on" data-v="simple">Simple</button><button data-v="detail">Detailed</button></div></div>
+            <div class="seg" id="fxView"><button class="on" data-v="simple" title="The six main controls">Simple</button><button data-v="detail" title="Every control of the plugin, as in the studio version">Detailed</button></div></div>
           <div class="fx-body" id="fxFixerSimple"></div>
           <div class="fx-body" id="fxFixerDetail" hidden></div>
         </div>
         <div class="fx-card" id="fxVerb">
-          <div class="fx-top"><label class="toggle"><input type="checkbox" id="fxVerbOn"><span><svg><use href="#i-waves"/></svg>SI Mid Verb</span></label>
+          <div class="fx-top"><label class="toggle" title="Turn SI Mid Verb on or off: a little room around the music, so it sounds fuller in a studio"><input type="checkbox" id="fxVerbOn"><span><svg><use href="#i-waves"/></svg>SI Mid Verb</span></label>
             <select id="fxVerbPreset" title="The plugin's own presets"></select><span class="muted fx-pdesc" id="fxVerbPresetDesc"></span></div>
           <div class="fx-body" id="fxVerbCtl"></div>
         </div>
@@ -233,7 +233,7 @@
         <div class="save-card">
           <div class="save-title"><svg><use href="#i-metronome"/></svg>.dance</div>
           <p class="muted">For the Choreography Workbook and Recital Show Player: the finished song with its tempo, beat map, counts of 8, sections, key and lyrics, all lined up with the music.</p>
-          <label class="save-opt">Music inside <select id="danceAudio"><option value="wav">Lossless WAV (largest)</option><option value="mp3">MP3 320 kbps (about a fifth the size)</option></select></label>
+          <label class="save-opt" title="WAV keeps every detail; MP3 makes the file much smaller to email or share">Music inside <select id="danceAudio"><option value="wav">Lossless WAV (largest)</option><option value="mp3">MP3 320 kbps (about a fifth the size)</option></select></label>
           <button class="btn primary" id="saveDance" title="Save a .dance file (Ctrl Shift D)"><svg><use href="#i-save"/></svg>Save as .dance</button>
         </div>
         <div class="save-card">
@@ -264,6 +264,7 @@
 <script src="js/lyrics.js"></script>
 <script src="js/mp3.js"></script>
 <script src="js/dance.js"></script>
+<script src="js/tips.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

@@ -4,7 +4,7 @@ A music editor for dance teachers. Open a song, see it in counts of 8, highlight
 
 Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Workbook, SI Class Player, SI Storage, SI Screensaver).
 
-## What works now (0.17)
+## What works now (0.18)
 
 - **Beat mapping** with [Beat This!](https://github.com/CPJKU/beat_this) (ISMIR 2024, MIT licence), run inside the app with onnxruntime-web; no internet needed. A simpler onset-based beat finder takes over if the model can't run.
 - **Very fast or slow counts** (over 175 or under 65 BPM in 4/4) get a hint to try Half time or Double time.
@@ -30,6 +30,7 @@ Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Work
 - **Lyrics on the counts:** once a song is identified or named, its lyrics come from [LRCLIB](https://lrclib.net) (free and open; timed lyrics where they exist). Each line is drawn where it starts on the counts and listed as "Eight 3 · 5"; lines follow the edits (cut lines go, repeated lines show twice), Earlier/Later nudges them for a recording that starts at a different point, click a line to play from it, and the counts sheet lists them (`app/js/lyrics.js`).
 - **Updates** like the other studio tools: 15 seconds after start (and every 6 hours) the app looks at this repository's releases for a newer version or test build, and offers it in a card (never while music plays): Download fetches the installer for this computer into Downloads, Install runs it (Windows) or opens the disk image (Mac). Help, Check for Updates looks right away. Songs, counts and edits are kept.
 - **Loading** shows dancing music notes that change colour at each step (open, listen, beats, counts, chords and sections), with the steps lighting up underneath.
+- **Tooltips** on every control (`app/js/tips.js`): a short hover or keyboard focus shows what it does and its shortcut keys. **Look:** the studio colours with depth and light: a tape-colour line under the header, glass chips, lit panels, each step tab in its own tape colour, a glowing play button while playing, and a waveform lit in the studio colours as it plays.
 - **Start-up splash** like Recital Show Player's, showing each step while the editor, effects and beat finder load.
 
 - **Steps as tabs**, in the order the work is done, under the play bar: 1 Counts, 2 Song and lyrics, 3 Edit (cut, move, repeat, fit to a length), 4 Sound (Audio Fixer, Mid Verb), 5 Save. Dragging across the counts opens the Edit tab.

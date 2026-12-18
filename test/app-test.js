@@ -394,7 +394,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(await w.locator('.lyr-line').count() > 0, 'the lyrics were kept');
     await app.close();
   });
-  await t('updates: a newer build on GitHub is offered with Download (drafts and other tags are skipped)', async () => {
+  await t('updates: a newer build on GitHub is offered with Download (drafts and other tags are skipped); tooltips', async () => {
     const app2 = await launch(), w2 = await app2.firstWindow();
     await w2.waitForFunction(() => window.SME && window.SME.checkUpdates);
     await w2.evaluate(() => window.SME.checkUpdates(true));
@@ -403,6 +403,12 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(/99\.1\.0 \(build 7\), a test build/.test(txt), txt);
     assert.strictEqual(await w2.locator('#updActs button').first().innerText(), 'Download');
     await shot(w2, '18-update');
+    // tooltips: a styled tip after a short hover, with the key shown as keys
+    await w2.click('#updClose'); await w2.hover('#btnOpen'); await w2.waitForSelector('.tip.in', { timeout: 3000 });
+    const tipText = await w2.locator('.tip').innerText();
+    assert(/Open a song/.test(tipText) && await w2.locator('.tip kbd').count() === 2, tipText);
+    assert.strictEqual(await w2.locator('#btnOpen').getAttribute('title'), null, 'no system tooltip as well');
+    await shot(w2, '19-tooltip');
     await app2.close();
   });
   await t('no page errors', () => assert.deepStrictEqual(errors, []));

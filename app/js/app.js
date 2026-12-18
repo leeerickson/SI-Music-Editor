@@ -109,7 +109,7 @@
     playing = true; nextClick = S.map ? Counts.nearestBeat(S.map, from - 0.001) : 0;
     if (S.map && S.map.beats[nextClick] < from - 0.001) nextClick++;
     clickTimer = setInterval(scheduleClicks, 25); scheduleClicks();
-    $('playIcon').innerHTML = '<use href="#i-pause"/>';
+    $('playIcon').innerHTML = '<use href="#i-pause"/>'; $('btnPlay').classList.add('playing');
     loop();
   }
   function stop(keep) {
@@ -118,7 +118,7 @@
     if (stretchOn && stretch) { stretch.schedule({ active: false }); stretchOn = false; }
     if (src) { try { src.onended = null; src.stop(); } catch (_) {} src.disconnect(); src = null; }
     playing = false; clearInterval(clickTimer);
-    if (!keep) $('playIcon').innerHTML = '<use href="#i-play"/>';
+    if (!keep) { $('playIcon').innerHTML = '<use href="#i-play"/>'; $('btnPlay').classList.remove('playing'); }
   }
   function seek(t) { t = Math.max(0, Math.min(S.song ? S.song.duration : 0, t)); if (playing) play(t); else { playFrom = t; draw(); } }
   function scheduleClicks() {
@@ -635,7 +635,7 @@
   function fxControl(box, key, sym, label, hint, ends) {
     const mod = fxMods && fxModsReady[key]; if (!mod) return;
     const p = mod.params[mod.sym[sym]]; if (!p) return;
-    const el = document.createElement('label'); el.className = 'fx-sl'; el.title = hint || p.name; el.dataset.sym = sym;
+    const el = document.createElement('label'); el.className = 'fx-sl'; el.title = `${(hint || p.name).replace(/\.$/, '')}. Double-click for its default.`; el.dataset.sym = sym;
     const log = (p.flags & 1) && p.min > 0;
     const toPos = v => log ? Math.log(v / p.min) / Math.log(p.max / p.min) * 1000 : (v - p.min) / (p.max - p.min) * 1000;
     const fromPos = x => { const r = x / 1000; let v = log ? p.min * Math.pow(p.max / p.min, r) : p.min + r * (p.max - p.min);
@@ -994,13 +994,16 @@
     }
     // waveform
     const pk = S.song.peaks, pr = S.song.peakRate;
-    g.fillStyle = '#56607d';
+    // the waveform in light: played music in the studio colours, the rest in a soft steel blue
+    const top = mid - waveH / 2, bot = mid + waveH / 2;
+    const gPlayed = g.createLinearGradient(0, top, 0, bot); gPlayed.addColorStop(0, '#E8508A'); gPlayed.addColorStop(0.5, '#A9A4FF'); gPlayed.addColorStop(1, '#19A7BC');
+    const gAhead = g.createLinearGradient(0, top, 0, bot); gAhead.addColorStop(0, '#3E4766'); gAhead.addColorStop(0.5, '#7883A6'); gAhead.addColorStop(1, '#3E4766');
     for (let px = 0; px < W; px++) {
       const ta = t0 + px / W * sp, tb = t0 + (px + 1) / W * sp;
       let a = Math.floor(ta * pr), b = Math.max(a + 1, Math.floor(tb * pr)), lo = 0, hi = 0;
       for (let k = a; k < b && k < pk.mn.length; k++) { if (k < 0) continue; if (pk.mn[k] < lo) lo = pk.mn[k]; if (pk.mx[k] > hi) hi = pk.mx[k]; }
       const played = playing || playFrom > 0 ? ta < now() : false;
-      g.fillStyle = played ? '#8F89FF' : '#56607d';
+      g.fillStyle = played ? gPlayed : gAhead;
       g.fillRect(px, mid - hi * waveH / 2, 1, Math.max(1, (hi - lo) * waveH / 2));
     }
     // beat lines and counts
@@ -1077,7 +1080,7 @@
     }
     if (hover >= first && hover <= last && hover !== S.pick) { const xi = x(B[hover]); g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1.5 * d; g.beginPath(); g.arc(xi, numY - 6 * d, 14 * d, 0, Math.PI * 2); g.stroke(); }
     // playhead
-    const xp = x(now()); if (xp >= 0 && xp <= W) { g.fillStyle = '#fff'; g.fillRect(xp - d, band, 2 * d, H - band); }
+    const xp = x(now()); if (xp >= 0 && xp <= W) { g.shadowColor = 'rgba(169,164,255,.9)'; g.shadowBlur = 12 * d; g.fillStyle = '#fff'; g.fillRect(xp - d, band, 2 * d, H - band); g.shadowBlur = 0; }
     g.setTransform(1, 0, 0, 1, 0, 0);
   }
 
