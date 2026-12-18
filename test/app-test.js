@@ -38,6 +38,8 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     const s = await w.evaluate(() => ({ engine: window.SME.engine, n: window.SME.map.beats.length, bpm: document.getElementById('chipBpm').textContent }));
     console.log('      mapped in', ((Date.now() - t0) / 1000).toFixed(1), 's:', JSON.stringify(s));
     assert.strictEqual(s.engine, 'beat-this'); assert(s.n > 75); assert(/12[34]\.\d BPM/.test(s.bpm));
+    assert.strictEqual(await w.locator('#zoomLabel').innerText(), 'Whole song', 'opens on the whole song');
+    await w.click('#btnZoomAll'); assert.strictEqual(await w.locator('#zoomLabel').innerText(), '4 eights');
   });
   await shot(w, '02-mapped');
   await t('first eight starts on the first chord', async () => {
@@ -276,6 +278,41 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     for (let i = 0; i < 100 && !fs.existsSync(out); i++) await w.waitForTimeout(100);
     await w.waitForTimeout(300);
     assert.strictEqual(fs.readFileSync(out).readUInt16LE(22), 2, 'stereo');
+  });
+  await t('speed: 80% plays slower through the stretcher, keeps the key, and the saved song is longer by 1/0.8', async () => {
+    await w.evaluate(() => window.SME.setSpeed(0.8));
+    assert.strictEqual(await w.locator('#speedOut').innerText(), '80%');
+    assert(/at 80%/.test(await w.locator('#chipBpm').innerText()));
+    await w.evaluate(() => window.SME.play(2));
+    await w.waitForFunction(() => window.SME.now() > 2.05, null, { timeout: 10000 });
+    const a = await w.evaluate(() => window.SME.now()); await w.waitForTimeout(1000); const b = await w.evaluate(() => window.SME.now());
+    await w.evaluate(() => window.SME.stop());
+    assert(Math.abs((b - a) - 0.8) < 0.15, 'one second of play moves 0.8 s through the song: ' + (b - a));
+    const r = await w.evaluate(async () => {
+      const S = window.SME, sr = S.song.src.sampleRate, inp = S.song.rendered[0], out = await S.stretchRender();
+      // pitch kept: the averaged spectrum after matches the spectrum before as it is, better than
+      // the spectrum before moved by the speed (which is what a plain slow-down would give)
+      const spec = (x, a) => {
+        const N = 4096, S = new Float64Array(N / 2);
+        for (let o = a; o + N <= a + sr * 2; o += N / 2) {
+          const re = new Float64Array(N), im = new Float64Array(N);
+          for (let i = 0; i < N; i++) re[i] = x[o + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N));
+          for (let i = 1, j = 0; i < N; i++) { let b = N >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+          for (let L = 2; L <= N; L <<= 1) { const w = -2 * Math.PI / L; for (let i = 0; i < N; i += L) for (let k = 0; k < L / 2; k++) {
+            const c = Math.cos(w * k), s = Math.sin(w * k), u = i + k, v = u + L / 2, tr = re[v] * c - im[v] * s, ti = re[v] * s + im[v] * c;
+            re[v] = re[u] - tr; im[v] = im[u] - ti; re[u] += tr; im[u] += ti; } }
+          for (let k = 0; k < N / 2; k++) S[k] += Math.hypot(re[k], im[k]);
+        }
+        return S;
+      };
+      const sim = (A, B, f) => { let ab = 0, aa = 0, bb = 0; for (let k = 2; k < 600; k++) { const b = B[Math.round(k * f)]; ab += A[k] * b; aa += A[k] * A[k]; bb += b * b; } return ab / Math.sqrt(aa * bb); };
+      const A = spec(inp, sr * 3), B = spec(out[0], Math.round(sr * 3 / 0.8));
+      let e = 0; for (const v of out[0]) e += v * v;
+      return { ratio: out[0].length / inp.length, finite: out[0].every(Number.isFinite), rms: Math.sqrt(e / out[0].length), same: sim(A, B, 1), moved: sim(A, B, 0.8) };
+    });
+    assert(Math.abs(r.ratio - 1 / 0.8) < 0.01, 'length x1.25: ' + r.ratio); assert(r.finite && r.rms > 0.01, 'sound: rms ' + r.rms);
+    assert(r.same > 0.9 && r.same > r.moved + 0.05, `pitch kept (spectrum match ${r.same.toFixed(3)}, as if slowed down ${r.moved.toFixed(3)})`);
+    await w.evaluate(() => window.SME.setSpeed(1));
   });
   await app.close();
   await t('reopening the song uses the saved mapping (no wait)', async () => {

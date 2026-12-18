@@ -154,6 +154,24 @@
     return { input, output, apply, meters, compare: on => apply(cur, on), reset: () => { fixer.port.postMessage({ reset: true }); verb.port.postMessage({ reset: true }); }, errors };
   }
 
+  /** The song at another speed, same key: Signalsmith Stretch (the same as live playback), offline. */
+  async function stretchOffline(channels, sr, rate, url) {
+    const n = channels[0].length, out = Math.ceil(n / rate), pad = Math.round(0.25 * sr);
+    const off = new OfflineAudioContext(2, out + pad, sr);
+    await off.audioWorklet.addModule(url);
+    const st = await SignalsmithStretch(off);
+    await st.configure({ preset: 'default' });
+    const ch = channels.slice(0, 2).map(c => c.slice()); if (ch.length === 1) ch.push(ch[0].slice());
+    await st.addBuffers(ch);
+    st.connect(off.destination);
+    // the stretcher runs a little behind: start it early by its latency, so the song starts at 0
+    const lat = (await st.latency()) || 0;
+    st.schedule({ active: true, input: 0, rate, output: 0 });
+    const r = await off.startRendering();
+    const skip = Math.max(0, Math.min(pad, Math.round(lat * sr)));
+    return [r.getChannelData(0).slice(skip, skip + out), r.getChannelData(1).slice(skip, skip + out)];
+  }
+
   /** Look-ahead peak limiter for the saved song: nothing goes over -1 dB, gain comes down over 5 ms before a peak
    *  and recovers over 250 ms. Sound under the ceiling passes untouched. */
   function limit(chs, sr, ceilingDb = -1) {
@@ -210,5 +228,5 @@
     return out;
   }
 
-  return { limit, PRESETS, FIXER_PRESETS, VERB_PRESETS, DEFAULTS, tidy, anyOn, valuesOf, applyPreset, presetOf, load, chain, render };
+  return { stretchOffline, limit, PRESETS, FIXER_PRESETS, VERB_PRESETS, DEFAULTS, tidy, anyOn, valuesOf, applyPreset, presetOf, load, chain, render };
 }));

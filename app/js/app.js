@@ -10,6 +10,7 @@
   const ZOOMS = [1, 2, 4, 8, 16, 32, Infinity];   // eights on screen; Infinity = the whole song
   const CACHE_VERSION = 2; // 2: beats lined up with the drum attacks (0.1.1)
 
+  let zoomBefore = 2;
   const S = {
     song: null,          // { name, path, hash, src (AudioBuffer of the file), srcCh, buffer (edited), duration (edited), peaks, peakRate }
     srcMap: null,        // the song's beat map (see counts.js), in the song's own time
@@ -55,16 +56,55 @@
       .catch(e => { fxError = e.message; fxShow(); return null; });
     return ctx;
   }
-  const now = () => playing ? playFrom + (ctx.currentTime - playAt) : playFrom;
+  // ---------- speed: faster or slower, same key (Signalsmith Stretch, as in SI Class Player) ----------
+  const STRETCH = new URL('vendor/signalsmith/SignalsmithStretch.js', location.href).href;
+  let stretch = null, stretchReady = null, stretchFor = null, stretchOn = false;
+  const rate = () => (S.speed || 1);
+  function getStretch() {
+    if (!stretchReady) stretchReady = (async () => {
+      await ctx.audioWorklet.addModule(STRETCH);
+      const st = await SignalsmithStretch(ctx);
+      await st.configure({ preset: 'default' });
+      stretch = st; return st;
+    })().catch(e => { stretchReady = null; throw e; });
+    return stretchReady;
+  }
+  async function loadStretch(st) {
+    if (stretchFor === S.song.buffer) return;
+    const b = S.song.buffer, ch = [];
+    for (let c = 0; c < Math.min(2, b.numberOfChannels); c++) ch.push(b.getChannelData(c).slice());
+    if (ch.length === 1) ch.push(ch[0].slice());
+    await st.dropBuffers(); await st.addBuffers(ch); stretchFor = b;
+  }
+  const now = () => playing ? Math.min(S.song ? S.song.duration : 0, playFrom + (ctx.currentTime - playAt) * (stretchOn ? rate() : 1)) : playFrom;
+  let playSeq = 0;
   function play(from = now()) {
     if (!S.song) return;
     audio(); stop(true);
     if (ctx.state === 'suspended') ctx.resume();
     if (from >= S.song.duration - 0.05) from = 0;
+    const seq = ++playSeq;
+    if (Math.abs(rate() - 1) > 0.001) {
+      // through the stretcher: start once it has the song (a moment the first time)
+      playFrom = from; playing = false;
+      getStretch().then(async st => {
+        await loadStretch(st);
+        if (seq !== playSeq) return;
+        st.disconnect(); st.connect(fxLive ? fxLive.input : musicGain); if (fxLive) fxLive.reset();
+        playAt = ctx.currentTime + 0.05; stretchOn = true;
+        st.schedule({ active: true, input: from, rate: rate(), output: playAt });
+        started(from);
+      }).catch(e => alertNote(`Speed change isn't available: ${e.message}`));
+      return;
+    }
+    stretchOn = false;
     src = ctx.createBufferSource(); src.buffer = S.song.buffer;
     if (fxLive) { fxLive.reset(); src.connect(fxLive.input); } else src.connect(musicGain);
     playAt = ctx.currentTime + 0.03; playFrom = from; src.start(playAt, from);
     src.onended = () => { if (src && playing && now() >= S.song.duration - 0.1) { stop(); playFrom = 0; draw(); } };
+    started(from);
+  }
+  function started(from) {
     playing = true; nextClick = S.map ? Counts.nearestBeat(S.map, from - 0.001) : 0;
     if (S.map && S.map.beats[nextClick] < from - 0.001) nextClick++;
     clickTimer = setInterval(scheduleClicks, 25); scheduleClicks();
@@ -72,7 +112,9 @@
     loop();
   }
   function stop(keep) {
+    playSeq++;
     if (playing) playFrom = now();
+    if (stretchOn && stretch) { stretch.schedule({ active: false }); stretchOn = false; }
     if (src) { try { src.onended = null; src.stop(); } catch (_) {} src.disconnect(); src = null; }
     playing = false; clearInterval(clickTimer);
     if (!keep) $('playIcon').innerHTML = '<use href="#i-play"/>';
@@ -80,12 +122,13 @@
   function seek(t) { t = Math.max(0, Math.min(S.song ? S.song.duration : 0, t)); if (playing) play(t); else { playFrom = t; draw(); } }
   function scheduleClicks() {
     if (!playing || !S.map) return;
-    const horizon = now() + 0.12, b = S.map.beats;
+    if (stretchOn && now() >= S.song.duration - 0.02) { stop(); playFrom = 0; draw(); return; }
+    const sp = stretchOn ? rate() : 1, horizon = now() + 0.12 * sp, b = S.map.beats;
     while (nextClick < b.length && b[nextClick] < horizon) {
       if ($('chkClick').checked) {
         const c = S.lay.count[nextClick], node = ctx.createBufferSource();
         node.buffer = c === 1 ? clicks.one : c === S.lay.P / 2 + 1 ? clicks.five : clicks.beat;
-        node.connect(clickGain); node.start(playAt + (b[nextClick] - playFrom));
+        node.connect(clickGain); node.start(Math.max(ctx.currentTime, playAt + (b[nextClick] - playFrom) / sp));
       }
       nextClick++;
     }
@@ -102,7 +145,7 @@
       const src = await decodeAt(f.bytes, Edit.sampleRateOf(new Uint8Array(f.bytes)));
       const srcCh = []; for (let c = 0; c < src.numberOfChannels; c++) srcCh.push(src.getChannelData(c));
       S.song = { name: f.name, path: f.path, hash: f.hash, src, srcCh, buffer: src, duration: src.duration };
-      S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); S.fx = Effects.tidy(null); S.lyrics = null; S.lyrPlaced = [];
+      S.edit = Edit.whole(src.duration); S.mode = null; S.sections = null; fitOptions = []; S.found = null; showFound(); S.fx = Effects.tidy(null); S.lyrics = null; S.lyrPlaced = []; S.speed = 1;
       const cached = await api.cacheGet(f.hash);
       if (cached && cached.version === CACHE_VERSION && cached.map) {
         S.srcMap = cached.map; S.detected = cached.detected || cached.map; S.engine = cached.engine; S.note = cached.note || '';
@@ -111,11 +154,14 @@
         if (cached.found) S.found = cached.found;
         if (cached.fx) S.fx = Effects.tidy(cached.fx);
         if (cached.lyrics) S.lyrics = cached.lyrics;
+        if (cached.speed > 0) S.speed = cached.speed;
       } else await analyse();
       S.undo = []; S.redo = []; S.pick = -1; S.sel = null; playFrom = 0;
       rebuild();
-      S.view.start = Math.max(0, (S.map.beats[S.map.anchors[0]] || 0) - 0.4);
-      showEditor(); showFound(); findInfo(''); fxApply(false); showLyrics();
+      // open on the whole song; Ctrl 0 (or Whole song) zooms in to where the counts start
+      if (isFinite(ZOOMS[S.view.zoom])) zoomBefore = S.view.zoom;
+      S.view.zoom = ZOOMS.length - 1; S.view.start = 0;
+      showEditor(); showFound(); findInfo(''); fxApply(false); showLyrics(); showSpeed();
     } catch (e) {
       hideBusy(); alertNote(`Couldn't open ${file.split(/[\\/]/).pop()}: ${e.message}`);
       if (!S.song) { $('empty').hidden = false; }
@@ -144,7 +190,7 @@
     S.detected = Counts.clone(S.srcMap);
     await save();
   }
-  const save = () => S.song && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, found: S.found, fx: S.fx, lyrics: S.lyrics, name: S.song.name });
+  const save = () => S.song && api.cachePut(S.song.hash, { version: CACHE_VERSION, engine: S.engine, note: S.note, map: S.srcMap, detected: S.detected, edit: S.edit, sections: S.sections, found: S.found, fx: S.fx, lyrics: S.lyrics, speed: S.speed, name: S.song.name });
 
   /** Make the edited song from the song and the edit: its beat map, its audio, its waveform. */
   let renderedFor = null;
@@ -219,7 +265,7 @@
     const ce = $('chipEngine');
     ce.textContent = S.engine === 'beat-this' ? 'Beat This! mapping' : 'Simple beat finder';
     ce.className = 'chip ' + (S.engine === 'beat-this' ? 'model' : 'classic');
-    $('chipBpm').textContent = `${t.bpm.toFixed(1)} BPM`;
+    $('chipBpm').textContent = Math.abs(rate() - 1) > 0.001 ? `${(t.bpm * rate()).toFixed(1)} BPM at ${Math.round(rate() * 100)}%` : `${t.bpm.toFixed(1)} BPM`;
     $('chipMeter').textContent = S.map.meter === 3 ? '3/4, counts of 6' : '4/4, counts of 8';
     $('chipKey').textContent = S.keys && S.keys.song >= 0 ? Keys.keyName(S.keys.song) : 'Key unclear';
     const steady = t.drift < 2.5;
@@ -413,6 +459,24 @@
       if (b.dataset.alt) { const m = f.matches[+b.dataset.alt]; findLinks({ artist: m.artist, title: m.title, seconds: S.song.src.duration }, [m, ...f.matches.filter(x => x !== m)]); }
     };
   }
+
+  function showSpeed() {
+    const r = rate(); $('speed').value = r;
+    const t = S.map ? Counts.tempo(S.map) : null;
+    $('speedOut').textContent = `${Math.round(r * 100)}%`;
+    $('speed').closest('label').classList.toggle('changed', Math.abs(r - 1) > 0.001);
+    $('speed').closest('label').title = `Faster or slower without changing the key${t && t.bpm ? ` (${(t.bpm * r).toFixed(1)} BPM)` : ''}. Double-click for normal speed. The saved song uses it too.`;
+  }
+  function setSpeed(r) {
+    if (!S.song) return;
+    r = Math.max(0.5, Math.min(1.5, Math.round(r * 100) / 100));
+    const was = playing, t = now();
+    S.speed = r; save(); showSpeed(); refresh();
+    if (was) play(t);
+  }
+  let speedTimer = 0;
+  $('speed').oninput = () => { $('speedOut').textContent = `${Math.round(+$('speed').value * 100)}%`; clearTimeout(speedTimer); speedTimer = setTimeout(() => setSpeed(+$('speed').value), 120); };
+  $('speed').ondblclick = () => setSpeed(1);
 
   // ---------- lyrics (LRCLIB), placed on the counts ----------
   async function findLyrics(q) {
@@ -679,13 +743,19 @@
     if (!S.song) return;
     const base = S.song.name.replace(/\.[^.]+$/, ''), edited = !Edit.isWhole(S.edit, S.song.src.duration);
     let ch = S.song.rendered, polished = Effects.anyOn(S.fx);
+    const r = rate(), sped = Math.abs(r - 1) > 0.001;
+    if (sped) {
+      flash(`Changing the speed to ${Math.round(r * 100)}%…`);
+      try { ch = await Effects.stretchOffline(ch, S.song.src.sampleRate, r, STRETCH); }
+      catch (e) { alertNote(`The speed couldn't be changed (${e.message}); not saved.`); return; }
+    }
     if (polished) {
       flash('Putting in the effects…');
       try { ch = await Effects.render(await fxModules(), ch, S.song.src.sampleRate, S.fx, WORKLET); }
       catch (e) { alertNote(`The effects couldn't be put in (${e.message}); saving without them.`); polished = false; }
     }
     const wav = Edit.encodeWav(ch, S.song.src.sampleRate, 24);
-    const where = await api.saveWav(`${base}${edited ? ' (edited)' : ''}${polished ? ' (polished)' : ''}.wav`, wav);
+    const where = await api.saveWav(`${base}${edited ? ' (edited)' : ''}${sped ? ` (${Math.round(r * 100)}%)` : ''}${polished ? ' (polished)' : ''}.wav`, wav);
     if (where) flash(`Saved ${where.split(/[\\/]/).pop()}`);
   }
   let flashTimer = 0;
@@ -946,11 +1016,10 @@
   $('btnPlay').onclick = () => playing ? (stop(), draw()) : play();
   $('btnHome').onclick = () => { seek(0); S.view.start = 0; draw(); };
   $('btnZoomIn').onclick = () => zoom(-1); $('btnZoomOut').onclick = () => zoom(1);
-  let zoomBefore = 2;
   function zoomAll() {
     if (!S.map) return;
     if (isFinite(ZOOMS[S.view.zoom])) { zoomBefore = S.view.zoom; S.view.zoom = ZOOMS.length - 1; S.view.start = 0; refresh(); }
-    else { S.view.zoom = zoomBefore; const t = now(), sp = span(); S.view.start = t - sp * 0.3; refresh(); }
+    else { S.view.zoom = zoomBefore; const t = playing || playFrom > 0 ? now() : Math.max(0, (S.map.beats[S.map.anchors[0]] || 0) - 0.4), sp = span(); S.view.start = playing || playFrom > 0 ? t - sp * 0.3 : t; refresh(); }
   }
   $('btnZoomAll').onclick = zoomAll;
   $('btnUndo').onclick = undo; $('btnRedo').onclick = redo;
@@ -964,7 +1033,13 @@
   $('findId').onclick = identifySong; $('findGo').onclick = findTyped; $('findQ').onkeydown = e => { if (e.key === 'Enter') findTyped(); };
   $('fitGo').onclick = makeFit; $('fitTime').onkeydown = e => { if (e.key === 'Enter') makeFit(); }; $('edTry').onclick = edits.another; $('edHear').onclick = hearJoin; $('btnSave').onclick = saveSong;
   $('chkSnap').onchange = () => { if (S.sel && S.map) S.sel = snapSel(S.sel.a, S.sel.b); refresh(); };
-  async function exportCounts() { if (!S.map) return; await api.saveText(S.song.name.replace(/\.[^.]+$/, '') + ' counts.txt', Counts.asText(S.map, S.song.name) + (S.lyrPlaced && S.lyrPlaced.length ? `\n\nLyrics (${S.lyrics.artist} – ${S.lyrics.title}, LRCLIB)\n${Lyrics.asText(S.lyrPlaced)}\n` : '')); }
+  async function exportCounts() {
+    if (!S.map) return;
+    // at another speed every time is stretched, so the sheet matches the saved song
+    const r = rate(), m = { ...S.map, beats: S.map.beats.map(b => b / r) }, lp = (S.lyrPlaced || []).map(p => ({ ...p, t: p.t / r }));
+    await api.saveText(S.song.name.replace(/\.[^.]+$/, '') + ' counts.txt', Counts.asText(m, S.song.name) + (Math.abs(r - 1) > 0.001 ? `\nSpeed: ${Math.round(r * 100)}% (times are for the song at this speed)\n` : '')
+      + (lp.length ? `\n\nLyrics (${S.lyrics.artist} – ${S.lyrics.title}, LRCLIB)\n${Lyrics.asText(lp)}\n` : ''));
+  }
   document.addEventListener('keydown', e => {
     if (e.target.matches('input[type=text],textarea')) return;
     if (e.code === 'Space') { e.preventDefault(); $('btnPlay').click(); }
@@ -1005,5 +1080,5 @@
   window.addEventListener('resize', draw);
   S.fingerprintSong = fingerprintSong; S.findLinks = findLinks; S.showFound = showFound;
   S.sec = sec; S.makeFit = makeFit; S.useFit = useFit; S.secRuns = secRuns; S.fitOptions = () => fitOptions;
-  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.findLyrics = findLyrics; S.fxReady = () => fxReady; S.fxApply = fxApply; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
+  S.open = open; S.play = play; S.stop = stop; S.fixes = fixes; S.edits = edits; S.selRange = selRange; S.snapSel = snapSel; S.dropAt = dropAt; S.saveSong = saveSong; S.findLyrics = findLyrics; S.fxReady = () => fxReady; S.fxApply = fxApply; S.stretchRender = async () => Effects.stretchOffline(S.song.rendered, S.song.src.sampleRate, rate(), STRETCH); S.setSpeed = setSpeed; S.fxRender = async () => Effects.render(await fxModules(), S.song.rendered, S.song.src.sampleRate, S.fx, WORKLET); S.hearJoin = hearJoin; S.undoFn = undo; S.draw = draw; S.refresh = refresh; S.now = now;
 })();
