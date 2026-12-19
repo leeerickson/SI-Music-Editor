@@ -37,7 +37,10 @@
   { const lane = document.querySelector('#editor > .lane'), row = $('btnPlay') && $('btnPlay').closest('.row');
     if (lane && row) {
       const st = document.createElement('div'); st.className = 'phone-stick'; lane.parentNode.insertBefore(st, lane); st.appendChild(lane); st.appendChild(row);
-      new ResizeObserver(() => st.style.setProperty('--lane-h', lane.offsetHeight + 'px')).observe(lane);
+      // scrolling something into view (a tap on a hidden button, the editor's own scrollIntoView) stops below the
+      // pinned counts and above the step bar
+      const main = $('main');
+      new ResizeObserver(() => { main.style.setProperty('--lane-h', lane.offsetHeight + 'px'); main.style.setProperty('--stick-h', st.offsetHeight + 'px'); }).observe(st);
     } }
   for (const [tab, name] of [['song', 'Song'], ['sound', 'Sound']]) {
     const b = document.querySelector(`#tabs [data-tab="${tab}"]`);

@@ -30,7 +30,8 @@ html.sme-phone{--nav-h:62px; --safe-t:env(safe-area-inset-top,0px); --safe-b:env
 .sme-phone .busy-steps{flex-wrap:wrap}
 
 /* ---------- the editor ---------- */
-.sme-phone main{padding-bottom:calc(var(--nav-h) + var(--safe-b) + 14px)}
+.sme-phone main{padding-bottom:calc(var(--nav-h) + var(--safe-b) + 14px); scroll-padding-top:calc(var(--stick-h, 0px) + 8px); scroll-padding-bottom:calc(var(--nav-h) + var(--safe-b) + 70px)}
+.sme-phone main:has(.tab-page:is([data-tab=song],[data-tab=sound],[data-tab=save]):not([hidden])){scroll-padding-top:calc(var(--stick-h, 0px) - var(--lane-h, 0px) + 8px)}
 .sme-phone .editor{gap:8px; padding:0 8px 12px}
 .phone-stick{position:sticky; top:0; z-index:6; display:grid; gap:6px; padding:8px 0 6px; margin:0 -8px; padding-left:8px; padding-right:8px;
   background:linear-gradient(180deg,var(--bg) 85%,transparent)}
@@ -137,6 +138,7 @@ html.sme-phone{--nav-h:62px; --safe-t:env(safe-area-inset-top,0px); --safe-b:env
 /* ---------- a phone turned sideways: not enough height to keep the counts pinned ---------- */
 @media (orientation:landscape) and (max-height:560px){
   .phone-stick{position:static; background:none}
+  .sme-phone main,.sme-phone main:has(.tab-page){scroll-padding-top:8px}
   .sme-phone .counts-cv{height:150px}
   .sme-phone .transport::before{display:none}
   .sme-phone .transport .time{flex:0 0 auto}

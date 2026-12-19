@@ -128,6 +128,13 @@ async function t(name, fn) {
     assert.strictEqual(await S(() => window.SME.tab), 'edit', 'the Edit step opens');
     assert(await w.locator('#selDock').isVisible() || await w.locator('#edCut').isVisible(), 'Cut can be reached');
     await shot('04-selected');
+    // a button scrolled into view lands between the pinned counts and the step bar, not under them
+    for (const where of [0, 99999]) {
+      const cover = await S(top => { const m = document.getElementById('main'); m.scrollTop = top; document.getElementById('edCut').scrollIntoView({ block: 'nearest' });
+        const r = document.getElementById('edCut').getBoundingClientRect(), st = document.querySelector('.phone-stick').getBoundingClientRect(), bar = document.querySelector('.tab-row').getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, stick: st.bottom, bar: bar.top }; }, where);
+      assert(cover.top >= cover.stick - 1 && cover.bottom <= cover.bar + 1, 'Cut is in the clear: ' + JSON.stringify(cover));
+    }
     await w.click('#edCut');
     await w.waitForFunction(n => window.SME.map.beats.length < n, dur0, { timeout: 20000 });
     await shot('05-cut');
