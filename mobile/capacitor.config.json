@@ -1,0 +1,8 @@
+{
+  "appId": "com.streamingidiot.musiceditor",
+  "appName": "Music Editor",
+  "webDir": "www",
+  "backgroundColor": "#0E1119",
+  "android": { "allowMixedContent": false, "backgroundColor": "#0E1119" },
+  "ios": { "contentInset": "never", "backgroundColor": "#0E1119", "scrollEnabled": false }
+}

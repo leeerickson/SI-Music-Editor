@@ -18,7 +18,11 @@ function loadOrt() {
   ort.env.wasm.numThreads = Math.max(1, Math.min(8, require('os').availableParallelism?.() || require('os').cpus().length));
   return (ortLib = ort);
 }
+/** Another way to load the model (the phone app's worker, mobile/src/analyse-worker.js): fn() -> a session with ._ort. */
+let loader = null;
+const setSessionLoader = fn => { loader = fn; };
 async function getSession(modelDir) {
+  if (loader) return loader();
   const file = path.join(modelDir, 'beat_this_final0.onnx');
   if (session && sessionFile === file) return session;
   const ort = loadOrt();
@@ -97,7 +101,7 @@ async function analyse(x, opts = {}, progress = () => {}) {
   const keep = opts.keepAct ? { act, dact } : {};   // for tools/accuracy.js
   return { ...keep, engine, device: gpu && gpuCheck && gpuCheck.ok ? 'gpu' : engine === 'beat-this' ? 'cpu' : '', gpuCheck, note, meter: bars.meter, beats: beats.map(v => +Math.max(0, v).toFixed(4)), strength: strength.map(v => +v.toFixed(3)), isDown, anchors, seconds: (Date.now() - t0) / 1000 };
 }
-module.exports = { analyse, loadOrt };
+module.exports = { analyse, loadOrt, setSessionLoader };
 
 if (process.parentPort) {
   process.parentPort.on('message', async e => {

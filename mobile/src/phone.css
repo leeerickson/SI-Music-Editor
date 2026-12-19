@@ -1,0 +1,145 @@
+/* SI Music Editor on a phone: the desktop layout (app/style.css) fitted to a phone held upright, with the steps as a
+ * bar along the bottom and the counts and play controls kept in view at the top while a step's page scrolls. */
+html.sme-phone{--nav-h:62px; --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px); -webkit-text-size-adjust:100%; -webkit-tap-highlight-color:transparent}
+.sme-phone body{font-size:14px; overscroll-behavior:none; user-select:none; -webkit-user-select:none}
+.sme-phone input,.sme-phone textarea{user-select:text; -webkit-user-select:text; font-size:16px}   /* 16px: an iPhone zooms into smaller boxes */
+.sme-phone .tip{display:none !important}
+.sme-phone .btn:hover:not(:disabled){transform:none; box-shadow:none}
+
+/* ---------- header ---------- */
+.sme-phone .top{gap:8px; padding:calc(6px + var(--safe-t)) 10px 6px; min-height:50px}
+.sme-phone .brand-name,.sme-phone .brand-ver,.sme-phone .top .chips,.sme-phone .top .spacer{display:none}
+.sme-phone .top:not(:has(.song:not([hidden]))) .brand-name{display:block; font-size:15px}
+.sme-phone .song{flex:1; min-width:0; padding-left:10px}
+.sme-phone .song-name{font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.sme-phone .song-meta{font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.sme-phone #btnOpen{margin-left:auto; padding:0; width:40px; height:40px; font-size:0; gap:0; border-radius:12px; flex:none}
+.sme-phone #btnOpen svg{width:20px; height:20px}
+.phone-menu-btn{display:none}
+.sme-phone .phone-menu-btn{display:inline-grid; place-content:center; gap:4px; width:40px; height:40px; padding:0; border-radius:12px; flex:none}
+.phone-menu-btn span{display:block; width:4px; height:4px; border-radius:50%; background:currentColor}
+
+/* ---------- the opening screen ---------- */
+.sme-phone .empty{padding:16px 12px}
+.sme-phone .drop{padding:26px 18px; border-style:solid}
+.sme-phone .drop h1{font-size:24px}
+.sme-phone #btnOpen2.phone-pick{font-size:16px; padding:12px 22px; border-radius:12px; background:var(--accent); color:var(--accent-ink); text-decoration:none; font-weight:650; display:inline-block; margin:6px 0}
+.sme-phone .drop p.muted{display:grid; justify-items:center; gap:6px}
+.sme-phone .busy-steps li:nth-child(3){display:none}   /* learning the song from its singing is the computer version's */
+.sme-phone .busy-card{width:calc(100vw - 32px); max-width:420px}
+.sme-phone .busy-steps{flex-wrap:wrap}
+
+/* ---------- the editor ---------- */
+.sme-phone main{padding-bottom:calc(var(--nav-h) + var(--safe-b) + 14px)}
+.sme-phone .editor{gap:8px; padding:0 8px 12px}
+.phone-stick{position:sticky; top:0; z-index:6; display:grid; gap:6px; padding:8px 0 6px; margin:0 -8px; padding-left:8px; padding-right:8px;
+  background:linear-gradient(180deg,var(--bg) 85%,transparent)}
+.sme-phone .lane{padding:6px 8px 8px}
+.sme-phone .lane-head{gap:6px; margin-bottom:4px; min-height:30px}
+.sme-phone .lane-head .now{flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.sme-phone .lane-head .seg-label{white-space:nowrap}
+.sme-phone .now-count{font-size:22px}
+.sme-phone .now-eight{font-size:11px}
+.sme-phone .lane-head .seg{gap:2px}
+.sme-phone .lane-head .seg .btn{min-width:34px; min-height:32px; padding:4px 6px}
+.sme-phone #btnZoomAll{font-size:0; gap:0}
+.sme-phone #btnZoomAll svg{width:16px; height:16px}
+.sme-phone .seg-label{min-width:54px; font-size:11px}
+.sme-phone .counts-cv{height:clamp(130px,23vh,230px); touch-action:none; cursor:default}
+.sme-phone .overview-cv{height:32px; margin-top:5px; touch-action:none}
+
+.sme-phone .row{gap:6px}
+.sme-phone .transport{display:flex; flex-wrap:wrap; align-items:center; gap:5px 6px; padding:6px 8px}
+.sme-phone .transport::before{content:""; order:1; flex-basis:100%; height:0}
+.sme-phone .transport > *{flex:none}
+.sme-phone .transport .spacer{display:none}
+.sme-phone .transport .time{flex:1; min-width:0; font-size:13px; line-height:1.15; display:grid}
+.sme-phone .transport .time .muted{font-size:11px}
+.sme-phone .btn.round{width:40px; height:40px}
+.sme-phone .btn.round.play{width:46px; height:46px}
+.sme-phone .undo-box{padding-left:6px; gap:4px}
+.sme-phone .undo-box .btn{min-width:36px; min-height:36px}
+.sme-phone .undo-label{display:none}
+.sme-phone .transport .toggle{width:40px}
+.sme-phone .transport .toggle span{font-size:0; gap:0; padding:0; width:40px; height:40px; justify-content:center; border-radius:10px}
+.sme-phone .transport .toggle svg{width:20px; height:20px}
+.sme-phone .transport #ctlClick,.sme-phone .transport .bar-speed,.sme-phone .transport #ctlMusic{order:2; flex:1 1 0; min-width:0}
+.sme-phone #ctlSpeed{width:100%}
+.sme-phone .transport .bar-speed{flex-grow:1.25}
+.sme-phone .bar-ctl{width:auto; min-width:0; grid-template-columns:1fr auto; padding:2px 8px 0; row-gap:0}
+.sme-phone .bar-ctl .bar-art{display:none}
+.sme-phone .bar-ctl span{font-size:11px}
+.sme-phone .bar-ctl input[type=range]{height:22px}
+.sme-phone .bar-speed .bar-ctl{padding-right:34px}
+.sme-phone .bar-speed .speed-reset{width:26px; height:26px}
+
+/* ---------- the steps: a bar along the bottom ---------- */
+.sme-phone .tab-row{position:fixed; left:0; right:0; bottom:0; z-index:25; margin:0; border:0; padding:0 4px var(--safe-b);
+  background:linear-gradient(180deg,#171b28,#11141d); box-shadow:0 -1px 0 var(--line), 0 -10px 30px rgba(0,0,0,.35)}
+.sme-phone .tab-row .tabs{gap:0; height:var(--nav-h); align-self:stretch}
+.sme-phone .tabs button{flex:1; min-width:0; flex-direction:column; justify-content:center; gap:3px; padding:6px 2px 4px; font-size:11px; border-radius:0; border-bottom:0; border-top:2px solid transparent; white-space:nowrap}
+.sme-phone .tabs button.on{border-top-color:var(--tc); background:linear-gradient(0deg,transparent,color-mix(in srgb, var(--tc) 14%, transparent))}
+.sme-phone .tabs button b{width:24px; height:24px; font-size:12px}
+.sme-phone .studio-steps{display:none !important}
+
+/* on the Song, Sound and Save pages the counts scroll away and only the play controls stay (--lane-h: phone-ui.js) */
+.sme-phone .editor:has(.tab-page:is([data-tab=song],[data-tab=sound],[data-tab=save]):not([hidden])) .phone-stick{top:calc(-1 * var(--lane-h, 0px) - 6px)}
+
+/* ---------- the pages ---------- */
+.sme-phone .panel-head{flex-wrap:wrap; row-gap:4px}
+.sme-phone .panel-head > .muted{flex:1 1 100%; order:5; margin:0 !important}
+.sme-phone .fx-scope-legend{top:auto; bottom:8px; left:10px; right:10px; flex-wrap:wrap; gap:4px 12px}
+.sme-phone .fx-chain{flex-wrap:wrap; justify-content:center}
+.sme-phone .fx-top{flex-wrap:wrap; row-gap:6px}
+.sme-phone .panel{padding:10px; border-radius:12px}
+.sme-phone .tab-page{gap:8px}
+.sme-phone .row.two{grid-template-columns:1fr}
+.sme-phone .tools,.sme-phone .fix-grid.tools{grid-template-columns:repeat(2,minmax(0,1fr)) !important; gap:8px}
+.sme-phone .tool{padding:10px; column-gap:8px}
+.sme-phone .fix-list{grid-template-columns:1fr}
+.sme-phone .fit-list,.sme-phone .save-grid,.sme-phone .word-opts{grid-template-columns:1fr}
+.sme-phone .send-row{grid-template-columns:1fr}
+.sme-phone .find-row{flex-wrap:wrap}
+.sme-phone .find-row input{min-width:0}
+.sme-phone .find-out{grid-template-columns:1fr}
+.sme-phone .lyr-line{grid-template-columns:76px 1fr; gap:6px}
+.sme-phone .fx-row.n4,.sme-phone .fx-row.n6,.sme-phone .fx-row.n9{--n:2}
+.sme-phone .fx-bands{grid-template-columns:repeat(2,1fr)}
+.sme-phone .edit-steps{flex-wrap:wrap; row-gap:6px}
+.sme-phone #lyrTx{display:none !important}
+.sme-phone .phone-note{margin:0; font-size:12.5px}
+.sme-phone .menu{max-width:calc(100vw - 16px); min-width:0}
+.sme-phone .btn{min-height:36px}
+.sme-phone .btn.small{min-height:34px; padding:6px 11px}
+.sme-phone kbd{display:none}
+
+/* ---------- things that float above the page ---------- */
+.sme-phone .sel-dock{bottom:calc(var(--nav-h) + var(--safe-b) + 10px); max-width:calc(100vw - 16px); overflow-x:auto; padding:6px 6px 6px 12px}
+.sme-phone .next-dock{display:none !important}   /* the step bar is the way on */
+.sme-phone .update-card{left:10px; right:10px; bottom:calc(var(--nav-h) + var(--safe-b) + 10px); max-width:none}
+.sme-phone .karaoke{top:0}
+
+.phone-sheet{position:fixed; inset:0; z-index:80; background:rgba(5,7,12,.55); display:flex; align-items:flex-end; opacity:0; transition:opacity .2s}
+.phone-sheet.in{opacity:1}
+.phone-sheet[hidden]{display:none}
+.phone-sheet-card{width:100%; max-height:80vh; overflow:auto; background:var(--surface-2); border-radius:18px 18px 0 0; padding:8px 10px calc(12px + var(--safe-b)); box-shadow:0 -10px 40px rgba(0,0,0,.5);
+  transform:translateY(30px); transition:transform .2s ease}
+.phone-sheet.in .phone-sheet-card{transform:none}
+.phone-sheet-grip{width:40px; height:4px; border-radius:2px; background:var(--line); margin:4px auto 8px}
+.phone-sheet-card button[data-cmd]{display:block; width:100%; text-align:left; padding:13px 12px; background:none; border:0; border-radius:10px; color:var(--ink); font:500 15px var(--f-body)}
+.phone-sheet-card button[data-cmd]:active{background:rgba(255,255,255,.06)}
+.phone-sheet-card hr{border:0; border-top:1px solid var(--line); margin:4px 8px}
+.phone-sheet-card.ask{padding:18px 16px calc(16px + var(--safe-b))}
+.ask-text{font-size:15px; line-height:1.45} .ask-text p{margin:8px 0 0}
+.ask-acts{display:flex; gap:10px; justify-content:flex-end; margin-top:16px}
+.ask-acts .btn{min-height:44px; padding:0 18px; font-size:15px}
+
+/* ---------- a phone turned sideways: not enough height to keep the counts pinned ---------- */
+@media (orientation:landscape) and (max-height:560px){
+  .phone-stick{position:static; background:none}
+  .sme-phone .counts-cv{height:150px}
+  .sme-phone .transport::before{display:none}
+  .sme-phone .transport .time{flex:0 0 auto}
+  html.sme-phone{--nav-h:52px}
+  .sme-phone .tabs button{flex-direction:row; gap:6px; font-size:12px}
+}
