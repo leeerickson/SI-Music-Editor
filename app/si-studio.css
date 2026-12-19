@@ -1,0 +1,98 @@
+/* SI Studio look kit 1.0: the SI Music Editor's look and motion, shared by every studio app (Streaming Idiot).
+ * The same file is kept in each app; change it in one, copy it to all (master copy: project files studio-tools/unify/kit).
+ *
+ * Load it after the app's own CSS and add class="si-studio" to <html> when the app shows its standard look
+ * (apps with other themes take it off for those). It uses the shared colour names the apps already define:
+ * --bg --surface --surface-2 --ink --muted --line --accent --accent-ink --go --tape-1..6, and --app, the app's own
+ * tape colour (Music Editor --tape-1, Workbook --tape-2, Class Player --tape-3, Show Player --tape-4).
+ *
+ * Motion is quick and small. All of it stops when the computer asks for reduced motion, and the looping glows stop
+ * while <html> has class si-calm (the Show Player sets it in show mode).
+ * Classes you can use: si-in (slides in), si-pop (a value just changed), si-flash (something landed), si-glow
+ * (gently pulsing, for "playing" or "ready"), si-tabs (tabs coloured by tape in order), si-card (a raised card).
+ */
+:where(:root){ --app:var(--accent); --si-ease:cubic-bezier(.2,.8,.2,1); --si-spring:cubic-bezier(.3,1.6,.5,1) }
+
+/* panels: a soft top light and a shadow, so they sit above the background */
+.si-studio .panel, .si-studio .si-card{background:linear-gradient(180deg, color-mix(in srgb, var(--surface) 88%, #fff 4%), var(--surface));
+  box-shadow:0 1px 0 color-mix(in srgb, #fff 4%, transparent) inset, 0 10px 30px rgba(0,0,0,.22)}
+
+/* buttons lift on hover and press in on click; primary buttons glow in the accent colour */
+.si-studio .btn{transition:transform .12s ease, box-shadow .2s ease, background .2s ease, border-color .2s ease}
+.si-studio .btn:not(:disabled):hover{transform:translateY(-1px); box-shadow:0 4px 14px rgba(0,0,0,.28)}
+.si-studio .btn:not(:disabled):active{transform:translateY(1px) scale(.97); box-shadow:none}
+.si-studio .btn.primary{background:linear-gradient(135deg, color-mix(in srgb, var(--accent) 78%, #fff), var(--accent) 55%, color-mix(in srgb, var(--accent) 85%, #000));
+  box-shadow:0 4px 16px color-mix(in srgb, var(--accent) 35%, transparent)}
+.si-studio .btn.primary:not(:disabled):hover{box-shadow:0 6px 22px color-mix(in srgb, var(--accent) 50%, transparent)}
+
+/* chips and pills drop in */
+.si-studio .chip, .si-studio .pill{animation:si-chip .4s var(--si-spring) backwards}
+@keyframes si-chip{from{opacity:0; transform:translateY(-6px) scale(.9)}}
+
+/* tabs: each tab has its tape colour in order, like the Music Editor's steps */
+.si-studio .si-tabs > :nth-child(6n+1){--tc:var(--tape-1)} .si-studio .si-tabs > :nth-child(6n+2){--tc:var(--tape-2)} .si-studio .si-tabs > :nth-child(6n+3){--tc:var(--tape-3)}
+.si-studio .si-tabs > :nth-child(6n+4){--tc:var(--tape-4)} .si-studio .si-tabs > :nth-child(6n+5){--tc:var(--tape-5)} .si-studio .si-tabs > :nth-child(6n+6){--tc:var(--tape-6)}
+.si-studio .si-tabs > *{transition:color .15s, border-color .2s, background .2s; border-radius:8px 8px 0 0}
+.si-studio .si-tabs > *:hover{background:color-mix(in srgb, var(--ink) 4%, transparent)}
+.si-studio .si-tabs > :is(.on,.active,[aria-selected="true"]){border-bottom-color:var(--tc) !important; color:var(--ink);
+  background:linear-gradient(180deg, transparent, color-mix(in srgb, var(--tc) 13%, transparent))}
+
+/* sliders: a dark slot filled with the app's colour and a glowing cap that grows while held */
+.si-studio input[type=range].si-fader{-webkit-appearance:none; appearance:none; height:22px; background:transparent; cursor:grab; --c:var(--app)}
+.si-studio input[type=range].si-fader:active{cursor:grabbing}
+.si-studio input[type=range].si-fader::-webkit-slider-runnable-track{height:8px; border-radius:4px; box-shadow:inset 0 1px 2px rgba(0,0,0,.8);
+  background:linear-gradient(90deg, color-mix(in srgb, var(--c) 55%, #0A0D14), var(--c) var(--fill, 50%), #0A0D14 var(--fill, 50%))}
+.si-studio input[type=range].si-fader::-webkit-slider-thumb{-webkit-appearance:none; width:16px; height:16px; margin-top:-4px; border-radius:50%; border:3px solid #F4F6FB;
+  background:var(--c); box-shadow:0 0 0 2px rgba(0,0,0,.35), 0 0 10px color-mix(in srgb, var(--c) 70%, transparent); transition:transform .18s var(--si-spring), box-shadow .18s}
+.si-studio input[type=range].si-fader:hover::-webkit-slider-thumb{transform:scale(1.15)}
+.si-studio input[type=range].si-fader:active::-webkit-slider-thumb{transform:scale(1.35); box-shadow:0 0 0 5px color-mix(in srgb, var(--c) 28%, transparent), 0 0 22px var(--c)}
+.si-studio input[type=range].si-fader:disabled{--c:#4a5270}
+
+/* toggles that are on glow softly */
+.si-studio input[type=checkbox]:checked{accent-color:var(--app)}
+
+/* toasts and cards slide up */
+.si-studio .toast{animation:si-up .28s var(--si-ease)}
+@keyframes si-up{from{opacity:0; translate:0 10px}}
+
+/* dialogs open with a small rise and a blurred backdrop */
+.si-studio dialog[open]{animation:si-in .26s var(--si-ease)}
+.si-studio dialog::backdrop{background:rgba(9,11,17,.6); backdrop-filter:blur(3px)}
+
+/* motion classes */
+.si-in{animation:si-in .32s var(--si-ease) backwards}
+@keyframes si-in{from{opacity:0; transform:translateY(8px)} to{opacity:1; transform:none}}
+.si-pop{animation:si-pop .4s var(--si-spring)}
+@keyframes si-pop{0%{transform:scale(1)} 35%{transform:scale(1.22); text-shadow:0 0 12px color-mix(in srgb, var(--app) 70%, transparent)} 100%{transform:scale(1)}}
+.si-flash{animation:si-flash .7s ease-out}
+@keyframes si-flash{0%{box-shadow:0 0 0 2px color-mix(in srgb, var(--app) 90%, transparent), 0 0 36px color-mix(in srgb, var(--app) 45%, transparent)} 100%{box-shadow:0 0 0 0 transparent}}
+.si-glow{animation:si-glow 1.6s ease-in-out infinite}
+@keyframes si-glow{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb, var(--glow, var(--accent)) 50%, transparent)} 50%{box-shadow:0 0 0 10px transparent}}
+.si-float{animation:si-float 3s ease-in-out infinite}
+@keyframes si-float{0%,100%{transform:translateY(0)} 50%{transform:translateY(-6px)}}
+
+/* the studio step bar: Music, Dance, Practise, Show (si-motion.js SIMotion.stepBar) */
+.si-steps{display:inline-flex; align-items:center; gap:2px; padding:2px; border:1px solid var(--line); border-radius:999px; background:color-mix(in srgb, var(--surface-2) 70%, transparent)}
+.si-steps a, .si-steps button{all:unset; cursor:pointer; display:inline-flex; align-items:center; gap:6px; padding:3px 10px 3px 7px; border-radius:999px; font-size:11.5px; font-weight:600; color:var(--muted); white-space:nowrap; transition:background .2s, color .2s}
+.si-steps i{width:8px; height:8px; border-radius:50%; background:var(--sc); opacity:.45; transition:opacity .2s, box-shadow .2s}
+.si-steps :is(a,button):hover{color:var(--ink); background:color-mix(in srgb, var(--sc) 12%, transparent)}
+.si-steps :is(a,button):hover i{opacity:1}
+.si-steps .here{color:#10131c; background:var(--sc); cursor:default}
+.si-steps .here i{background:#10131c; opacity:.8}
+.si-steps :is(a,button):focus-visible{outline:2px solid var(--sc); outline-offset:1px}
+.si-steps .here{cursor:pointer}
+.si-step-card{position:fixed; z-index:9999; box-sizing:border-box; padding:12px 14px; border-radius:12px; border:1px solid color-mix(in srgb, var(--sc) 45%, var(--line));
+  background:var(--surface, #161A25); color:var(--ink, #E9ECF5); box-shadow:0 12px 32px rgba(0,0,0,.45), 0 0 0 1px rgba(0,0,0,.2); font-size:13px; line-height:1.4}
+.si-step-card::before{content:''; position:absolute; left:0; top:12px; bottom:12px; width:3px; border-radius:0 3px 3px 0; background:var(--sc)}
+.si-step-head{display:flex; align-items:baseline; gap:8px; margin-bottom:4px}
+.si-step-head b{font-size:14px; color:var(--sc)}
+.si-step-head span{font-size:11.5px; color:var(--muted, #97A0B8)}
+.si-step-card p{margin:0}
+.si-step-go{all:unset; cursor:pointer; margin-top:10px; display:inline-block; padding:6px 12px; border-radius:8px; background:var(--sc); color:#10131c; font-weight:700; font-size:12.5px}
+.si-step-go:focus-visible{outline:2px solid var(--ink, #fff); outline-offset:2px}
+
+@media (prefers-reduced-motion: reduce){
+  .si-studio *, .si-in, .si-pop, .si-flash, .si-glow, .si-float{animation:none !important; transition:none !important}
+  .si-studio .btn:not(:disabled):hover, .si-studio .btn:not(:disabled):active{transform:none}
+}
+.si-calm .si-glow, .si-calm .si-float, .si-calm.si-studio .chip, .si-calm.si-studio .pill{animation:none !important}

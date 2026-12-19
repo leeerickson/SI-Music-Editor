@@ -481,7 +481,11 @@
     $('btnUndo').disabled = !S.undo.length; $('btnRedo').disabled = !S.redo.length;
     $('btnUndo').title = S.undo.length ? `Undo ${S.undo[S.undo.length - 1].label} (Ctrl Z)` : 'Undo (Ctrl Z)';
     $('btnRedo').title = S.redo.length ? `Redo ${S.redo[S.redo.length - 1].label} (Ctrl Y)` : 'Redo (Ctrl Y)';
-    for (const id of ['edCut', 'edMove', 'edRepeat', 'edFade', 'edFadeIn', 'edLouder', 'edQuieter']) $(id).disabled = !S.sel;
+    for (const id of ['edCut', 'edMove', 'edRepeat', 'edFade', 'edFadeIn', 'edLouder', 'edQuieter']) {
+      const b = $(id), was = b.disabled; b.disabled = !S.sel;
+      if (was && !b.disabled) { b.classList.remove('wake'); void b.offsetWidth; b.classList.add('wake'); }   // the tiles pop awake when counts are picked
+    }
+    editGuide();
     $('edMove').classList.toggle('lit', S.mode === 'move'); $('edBlur').classList.toggle('lit', S.mode === 'word'); cv.classList.toggle('wording', S.mode === 'word'); cv.classList.toggle('moving', S.mode === 'move');
     const zw = ZOOMS[S.view.zoom];
     $('zoomLabel').textContent = !isFinite(zw) ? 'Whole song' : `${zw} ${S.lay.P === 6 ? 'six' : 'eight'}${zw > 1 ? 's' : ''}`;
@@ -578,6 +582,38 @@
   function fmt(t, dec = 1) { t = Math.max(0, t); const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(dec).padStart(dec ? 3 + dec : 2, '0')}`; }
   const phraseName = i => S.lay.phrase[i] < 0 ? 'Pickup' : `${S.lay.P === 6 ? 'Six' : 'Eight'} ${S.lay.phrase[i] + 1}`;
 
+  /** The Edit tab's 1-2-3 (drag the counts, pick a tool, listen) and the tool dock along the bottom of the window. */
+  let toolsInView = true;
+  function editGuide() {
+    const step = S.mode === 'move' || S.mode === 'word' || S.sel ? 2 : !Edit.isWhole(S.edit, S.song ? S.song.src.duration : 0) ? 3 : 1;
+    document.querySelectorAll('#editSteps li').forEach(li => { const n = +li.dataset.s; li.className = n < step ? 'done' : n === step ? 'now' : ''; });
+    const show = !!S.sel && !S.mode && !$('editor').hidden && $('busy').hidden && (S.tab !== 'edit' || !toolsInView);
+    const dock = $('selDock');
+    if (show) {
+      const { a, b } = S.sel, n = b - a + 1, [t0, t1] = selRange();
+      $('dockWhat').innerHTML = `<b>${esc(phraseName(a))}</b>${phraseName(b) !== phraseName(a) ? ` to <b>${esc(phraseName(b))}</b>` : ''} <span>${n} counts · ${(t1 - t0).toFixed(1)} s</span>`;
+    }
+    if (show !== !dock.hidden) { dock.hidden = !show; if (show) { dock.classList.remove('in'); void dock.offsetWidth; dock.classList.add('in'); } }
+  }
+  if ('IntersectionObserver' in window) new IntersectionObserver(es => { toolsInView = es.some(e => e.isIntersecting); if (S.map) editGuide(); }, { threshold: 0.6 }).observe($('toolGrid'));
+  $('selDock').addEventListener('click', e => { const b = e.target.closest('[data-for]'); if (b) { lastTool = b; $(b.dataset.for).click(); } });
+  $('dockClose').onclick = () => { S.sel = null; S.mode = null; refresh(); };
+  /** A little burst of sparkle from the tool that made an edit. */
+  let lastTool = null;
+  function burst(from) {
+    if (!from || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const r = from.getBoundingClientRect(); if (!r.width) return;
+    const cols = ['#F5C400', '#E8508A', '#1AA8BE', '#4CAF50', '#A9A4FF', '#FF8A3D'];
+    for (let k = 0; k < 14; k++) {
+      const p = document.createElement('i'); p.className = 'spark';
+      const a = Math.random() * Math.PI * 2, v = 40 + Math.random() * 70;
+      p.style.left = (r.left + r.width / 2) + 'px'; p.style.top = (r.top + r.height / 2) + 'px';
+      p.style.setProperty('--dx', (Math.cos(a) * v).toFixed(0) + 'px'); p.style.setProperty('--dy', (Math.sin(a) * v - 20).toFixed(0) + 'px');
+      p.style.background = cols[k % cols.length];
+      document.body.appendChild(p); setTimeout(() => p.remove(), 900);
+    }
+  }
+  document.getElementById('toolGrid').addEventListener('click', e => { const b = e.target.closest('.tool'); if (b && !b.disabled) lastTool = b; }, true);
   function selInfo() {
     const el = $('selInfo');
     const P = S.lay ? S.lay.P : 8, word = P === 6 ? 'six' : 'eight';
@@ -622,7 +658,7 @@
     if (was) play(Math.min(at, S.song.duration - 0.1)); else { playFrom = Math.min(playFrom, S.song.duration); draw(); }
   }
   const apply = (fn, label) => change(fn(S.srcMap), S.edit, label);
-  const applyEdit = (fn, label) => { const r = change(S.srcMap, fn(S.edit), label); const ln = document.querySelector('.lane'); if (ln) { ln.classList.remove('edited'); void ln.offsetWidth; ln.classList.add('edited'); } return r; };
+  const applyEdit = (fn, label) => { const r = change(S.srcMap, fn(S.edit), label); if (lastTool) { burst(lastTool); lastTool = null; } const ln = document.querySelector('.lane'); if (ln) { ln.classList.remove('edited'); void ln.offsetWidth; ln.classList.add('edited'); } return r; };
   const applySections = (fn, label) => change(S.srcMap, S.edit, label, true, fn(S.sections.map(x => ({ ...x }))));
 
   // ---------- sections ----------
@@ -1354,11 +1390,21 @@
     if (!TABS.includes(name)) name = 'counts';
     document.querySelectorAll('#tabs button').forEach(b => { const on = b.dataset.tab === name; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
     document.querySelectorAll('.tab-page').forEach(p => { p.hidden = p.dataset.tab !== name; });
-    S.tab = name;
+    S.tab = name; if (S.map) editGuide();
     if (name === 'save') showSaveWhat();
     if (name === 'sound') fxScope();
   }
   $('tabs').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab); };
+  // the studio step bar (shared kit): Music, Dance, Practise, Show
+  if (window.SIMotion && $('studioSteps')) {
+    document.documentElement.classList.add('si-studio');
+    $('studioSteps').append(SIMotion.stepBar('music', {
+      music:    { text: "You're here: step 1 of 4. Open a song, cut it to length and make it sound right." },
+      dance:    { text: 'Save a .dance, then open it in the Choreography Workbook to make the counts, notes and formations.', label: 'Go to Save', run: () => showTab('save') },
+      practise: { text: 'Dancers practise in SI Class Player from a practice copy made in the Workbook.' },
+      show:     { text: 'On the night, Recital Show Player plays each number from its show copy, made in the Workbook.' }
+    }));
+  }
 
   // ---------- saving ----------
   const saveNote = html => { $('saveInfo').innerHTML = html; };
@@ -1939,6 +1985,7 @@
   for (const id of ['clickVol', 'speed', 'musicVol']) { const el = $(id), box = el.closest('label'), off = () => box.classList.remove('held'); el.addEventListener('pointerdown', () => box.classList.add('held')); for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, off); }
   barPaint();
   $('btnExport').onclick = exportCounts;
+  $('fitQuick').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (!b) return; $('fitTime').value = b.dataset.t; burst(b); $('fitGo').click(); });
   $('edCut').onclick = edits.cut; $('edMove').onclick = edits.move; $('edRepeat').onclick = edits.repeat; $('edFade').onclick = edits.fade;
   $('edFadeIn').onclick = edits.fadeIn; $('edBlur').onclick = edits.word; $('edLouder').onclick = () => edits.volume(3); $('edQuieter').onclick = () => edits.volume(-3);
   $('edOriginal').onclick = edits.original;

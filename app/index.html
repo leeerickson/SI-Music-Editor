@@ -6,6 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: data:; font-src 'self'; connect-src 'self' blob: data: sme-model:; worker-src 'self'">
 <title>SI Music Editor</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="si-studio.css">
 </head>
 <body>
 <!-- icons (Lucide, ISC licence) -->
@@ -140,6 +141,7 @@
       </div>
     </div>
 
+    <div class="tab-row">
     <nav class="tabs" id="tabs" role="tablist" aria-label="Steps">
       <button role="tab" data-tab="counts" title="Check that the counts sit on the beat"><b>1</b>Counts</button>
       <button role="tab" data-tab="song" title="What song this is: where to buy it, and its lyrics"><b>2</b>Song and lyrics</button>
@@ -147,6 +149,8 @@
       <button role="tab" data-tab="sound" title="SI Audio Fixer and SI Mid Verb"><b>4</b>Sound</button>
       <button role="tab" data-tab="save" title="Save the finished song (MP3 or .dance) or the project"><b>5</b>Save</button>
     </nav>
+    <div class="studio-steps" id="studioSteps"></div>
+    </div>
     <div class="tab-page" data-tab="counts">
     <div class="panel fixes">
       <div class="panel-head"><h3>Check the counts</h3></div>
@@ -194,16 +198,21 @@
       <div class="panel-head"><h3>Edit the song</h3><div class="spacer"></div>
         <label class="toggle small" title="Selections and moves snap to whole counts of 8, so every 1 stays a 1"><input type="checkbox" id="chkSnap" checked><span>Whole eights</span></label>
       </div>
+      <ol class="edit-steps" id="editSteps">
+        <li data-s="1"><i>1</i>Drag across the counts</li>
+        <li data-s="2"><i>2</i>Pick what to do</li>
+        <li data-s="3"><i>3</i>Listen to how it sounds</li>
+      </ol>
       <div id="selInfo" class="sel-info muted">Drag across the counts to select them.</div>
-      <div class="sel-actions">
-        <button class="btn" id="edCut" disabled title="Take the selection out (Delete)"><svg><use href="#i-scissors"/></svg>Cut</button>
-        <button class="btn" id="edMove" disabled title="Move the selection: then click where it goes (M)"><svg><use href="#i-arrow-right-left"/></svg>Move</button>
-        <button class="btn" id="edRepeat" disabled title="Play the selection twice (Ctrl D)"><svg><use href="#i-repeat"/></svg>Repeat</button>
-        <button class="btn" id="edFade" disabled title="End the song here: fade out over the selection, drop everything after it"><svg><use href="#i-trending-down"/></svg>Fade out</button>
-        <button class="btn" id="edFadeIn" disabled title="Start the song here: fade in over the selection, drop everything before it"><svg><use href="#i-trending-up"/></svg>Fade in</button>
-        <button class="btn" id="edLouder" disabled title="Make the selection 3 dB louder (it stays with this music through other edits)"><svg><use href="#i-volume-up"/></svg>Louder</button>
-        <button class="btn" id="edQuieter" disabled title="Make the selection 3 dB quieter"><svg><use href="#i-volume-down"/></svg>Quieter</button>
-        <button class="btn blur-btn" id="edBlur" title="Cover a word you don't want heard: drag across it on the waveform, then pick how to cover it (B)"><svg><use href="#i-eye-off"/></svg>Blur out a word</button>
+      <div class="sel-actions tools" id="toolGrid">
+        <button class="tool c1" id="edCut" disabled title="Take the selection out (Delete)"><span class="tool-ico"><svg><use href="#i-scissors"/></svg></span><b>Cut</b><small>Take it out</small></button>
+        <button class="tool c2" id="edMove" disabled title="Move the selection: then click where it goes (M)"><span class="tool-ico"><svg><use href="#i-arrow-right-left"/></svg></span><b>Move</b><small>Put it somewhere else</small></button>
+        <button class="tool c3" id="edRepeat" disabled title="Play the selection twice (Ctrl D)"><span class="tool-ico"><svg><use href="#i-repeat"/></svg></span><b>Repeat</b><small>Play it twice</small></button>
+        <button class="tool c4" id="edFade" disabled title="End the song here: fade out over the selection, drop everything after it"><span class="tool-ico"><svg><use href="#i-trending-down"/></svg></span><b>Fade out</b><small>End the song here</small></button>
+        <button class="tool c5" id="edFadeIn" disabled title="Start the song here: fade in over the selection, drop everything before it"><span class="tool-ico"><svg><use href="#i-trending-up"/></svg></span><b>Fade in</b><small>Start the song here</small></button>
+        <button class="tool c6" id="edLouder" disabled title="Make the selection 3 dB louder (it stays with this music through other edits)"><span class="tool-ico"><svg><use href="#i-volume-up"/></svg></span><b>Louder</b><small>Turn this part up</small></button>
+        <button class="tool c7" id="edQuieter" disabled title="Make the selection 3 dB quieter"><span class="tool-ico"><svg><use href="#i-volume-down"/></svg></span><b>Quieter</b><small>Turn this part down</small></button>
+        <button class="tool c8 blur-btn" id="edBlur" title="Cover a word you don't want heard: drag across it on the waveform, then pick how to cover it (B)"><span class="tool-ico"><svg><use href="#i-eye-off"/></svg></span><b>Blur a word</b><small>Hide a word you don't want</small></button>
       </div>
       <div class="word-box" id="wordBox" hidden></div>
       <div class="joins" id="joinBox">
@@ -223,6 +232,7 @@
         <button class="btn primary" id="fitGo" title="Make the edit: whole sections and 8-counts, on the beat, keeping the key">Make it fit</button>
         <span id="fitInfo" class="muted"></span>
       </div>
+      <div class="fit-quick" id="fitQuick"><span class="muted">Or tap one:</span><button class="chip-btn" data-t="1:00">1:00</button><button class="chip-btn" data-t="1:30">1:30</button><button class="chip-btn" data-t="2:00">2:00</button><button class="chip-btn" data-t="2:30">2:30</button><button class="chip-btn" data-t="3:00">3:00</button></div>
       <div class="fit-list" id="fitList"></div>
     </div>
     </div>
@@ -309,6 +319,16 @@
   </section>
 </main>
 <div class="menu" id="secMenu" hidden></div>
+<div class="sel-dock" id="selDock" hidden>
+  <span class="dock-what" id="dockWhat"></span>
+  <button class="dock-btn c1" data-for="edCut" title="Cut (Delete)"><svg><use href="#i-scissors"/></svg>Cut</button>
+  <button class="dock-btn c2" data-for="edMove" title="Move (M)"><svg><use href="#i-arrow-right-left"/></svg>Move</button>
+  <button class="dock-btn c3" data-for="edRepeat" title="Repeat (Ctrl D)"><svg><use href="#i-repeat"/></svg>Repeat</button>
+  <button class="dock-btn c4" data-for="edFade" title="Fade out here"><svg><use href="#i-trending-down"/></svg>Fade out</button>
+  <button class="dock-btn c6" data-for="edLouder" title="Louder"><svg><use href="#i-volume-up"/></svg></button>
+  <button class="dock-btn c7" data-for="edQuieter" title="Quieter"><svg><use href="#i-volume-down"/></svg></button>
+  <button class="dock-x" id="dockClose" title="Let go of the selection (Esc)">✕</button>
+</div>
 <script src="vendor/signalsmith/SignalsmithStretch.js"></script>
 <script src="js/counts.js"></script>
 <script src="js/edit.js"></script>
@@ -323,6 +343,7 @@
 <script src="js/dance.js"></script>
 <script src="js/tips.js"></script>
 <script src="js/fxart.js"></script>
+<script src="js/si-motion.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

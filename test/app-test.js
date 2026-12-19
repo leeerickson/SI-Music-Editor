@@ -152,6 +152,34 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(/Chords: /.test(await w.locator('#selInfo').innerText()), 'the chords of the selection');
     await shot(w, '06-eight-selected');
   });
+  await t('Edit tab: the 1-2-3 guide follows along; the tool dock shows with picked counts when the tools are out of sight', async () => {
+    await tab(w, 'edit');
+    assert.strictEqual(await w.locator('#editSteps li.now').getAttribute('data-s'), '2', 'counts picked: step 2');
+    assert.strictEqual(await w.locator('#edCut').isDisabled(), false);
+    await tab(w, 'counts');
+    assert.strictEqual(await w.locator('#selDock').isHidden(), false, 'the dock is there on another tab');
+    assert(/counts/.test(await w.locator('#dockWhat').innerText()));
+    await shot(w, '06b-dock');
+    const sel = await w.evaluate(() => window.SME.sel);
+    await w.click('#dockClose'); assert.strictEqual(await w.evaluate(() => window.SME.sel), null); assert.strictEqual(await w.locator('#selDock').isHidden(), true);
+    await w.evaluate(s => { window.SME.sel = s; window.SME.refresh(); }, sel);
+    await tab(w, 'edit'); await w.evaluate(() => document.getElementById('toolGrid').scrollIntoView({ block: 'center' })); await w.waitForTimeout(700); await shot(w, '06c-edit-tools');
+  });
+  await t('Studio step bar: Music is lit; a step shows its card, Go to Save opens the Save tab, Escape closes a card', async () => {
+    const sel = await w.evaluate(() => window.SME.sel);
+    assert.strictEqual(await w.locator('#studioSteps .si-steps .here').getAttribute('data-step'), 'music');
+    await w.click('#studioSteps [data-step="practise"]');
+    await w.locator('.si-step-card').waitFor();
+    assert(/Class Player/.test(await w.locator('.si-step-card').innerText()));
+    await w.keyboard.press('Escape'); await w.waitForTimeout(150);
+    assert.strictEqual(await w.locator('.si-step-card').count(), 0, 'Escape closes the card');
+    await w.click('#studioSteps [data-step="dance"]'); await w.locator('.si-step-card .si-step-go').waitFor();
+    await w.waitForTimeout(500); await shot(w, '06d-step-card');
+    await w.click('.si-step-card .si-step-go');
+    assert.strictEqual(await w.evaluate(() => window.SME.tab), 'save');
+    await w.evaluate(s => { window.SME.sel = s; window.SME.refresh(); }, sel);
+    await tab(w, 'edit'); await w.evaluate(() => { document.scrollingElement.scrollTo(0, 0); document.querySelector('main').scrollTo(0, 0); });
+  });
   await t('Delete cuts the eight: one join, the counts and the beat carry on evenly; undo puts it back', async () => {
     await w.keyboard.press('Delete');
     const st = await state(), per = 60 / 124;

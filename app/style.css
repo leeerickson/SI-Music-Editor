@@ -517,3 +517,62 @@ canvas.wording{cursor:text}
 #chipFixed{cursor:pointer}
 
 .save-card .small-note{font-size:12px; margin:8px 0 0}
+
+/* ---------- Edit tab: 1-2-3 guide, tool tiles, the dock, sparkle (0.28) ---------- */
+.edit-steps{list-style:none; margin:2px 0 10px; padding:0; display:flex; gap:8px; flex-wrap:wrap}
+.edit-steps li{display:flex; align-items:center; gap:8px; padding:6px 14px 6px 6px; border-radius:99px; border:1px solid var(--line); color:#8b93a8; font-weight:600; transition:all .3s}
+.edit-steps li i{font-style:normal; width:22px; height:22px; border-radius:50%; display:grid; place-items:center; background:#232838; color:#8b93a8; font-size:12px; transition:all .3s}
+.edit-steps li.now{color:#fff; border-color:rgba(169,164,255,.6); background:rgba(169,164,255,.12); box-shadow:0 0 18px rgba(169,164,255,.18)}
+.edit-steps li.now i{background:#A9A4FF; color:#151826; animation:stepPulse 1.6s ease-in-out infinite}
+.edit-steps li.done{color:#cfd5e4}
+.edit-steps li.done i{background:#1AA8BE; color:#0b1016}
+.edit-steps li.done i{font-size:0}
+.edit-steps li.done i::after{content:'✓'; font-size:12px}
+@keyframes stepPulse{0%,100%{box-shadow:0 0 0 0 rgba(169,164,255,.55)}50%{box-shadow:0 0 0 6px rgba(169,164,255,0)}}
+
+.tools{display:grid !important; grid-template-columns:repeat(auto-fill,minmax(172px,1fr)); gap:10px; margin:12px 0 14px}
+.tool{--c:#A9A4FF; position:relative; display:grid; grid-template-columns:auto 1fr; grid-template-rows:auto auto; column-gap:10px; align-items:center; text-align:left;
+  padding:12px 12px 11px; border-radius:14px; border:1px solid rgba(255,255,255,.08); color:#eef0f7; cursor:pointer; font:inherit;
+  background:linear-gradient(160deg, color-mix(in srgb, var(--c) 18%, #1c2131), #161a26 70%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.06), 0 4px 14px rgba(0,0,0,.25); transition:transform .15s, box-shadow .2s, opacity .25s, filter .25s}
+.tool .tool-ico{grid-row:1 / span 2; width:38px; height:38px; border-radius:11px; display:grid; place-items:center; background:color-mix(in srgb, var(--c) 30%, transparent); color:var(--c)}
+.tool .tool-ico svg{width:20px; height:20px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round}
+.tool b{font-size:14px; font-weight:700; white-space:nowrap}
+.tool small{font-size:11.5px; color:#a3abc0; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.tool:not(:disabled):hover{transform:translateY(-2px); box-shadow:inset 0 1px 0 rgba(255,255,255,.08), 0 8px 22px color-mix(in srgb, var(--c) 30%, rgba(0,0,0,.3)); border-color:color-mix(in srgb, var(--c) 55%, transparent)}
+.tool:not(:disabled):active{transform:translateY(0) scale(.97)}
+.tool:disabled{opacity:.42; filter:saturate(.3); cursor:default}
+.tool.lit{border-color:var(--c); box-shadow:0 0 0 2px color-mix(in srgb, var(--c) 45%, transparent), 0 8px 22px rgba(0,0,0,.3)}
+.tool.wake{animation:toolWake .45s cubic-bezier(.3,1.6,.5,1) both}
+.tool.wake:nth-child(2){animation-delay:.04s} .tool.wake:nth-child(3){animation-delay:.08s} .tool.wake:nth-child(4){animation-delay:.12s}
+.tool.wake:nth-child(5){animation-delay:.16s} .tool.wake:nth-child(6){animation-delay:.2s} .tool.wake:nth-child(7){animation-delay:.24s}
+@keyframes toolWake{0%{transform:scale(.92)}60%{transform:scale(1.05)}100%{transform:scale(1)}}
+.c1{--c:#E8508A} .c2{--c:#A9A4FF} .c3{--c:#1AA8BE} .c4{--c:#FF8A3D} .c5{--c:#4CAF50} .c6{--c:#F5C400} .c7{--c:#7FA7FF} .c8{--c:#E8508A}
+
+.sel-dock{position:fixed; left:50%; bottom:18px; transform:translateX(-50%); z-index:30; display:flex; align-items:center; gap:6px; padding:7px 8px 7px 16px;
+  border-radius:99px; background:rgba(20,24,36,.92); border:1px solid rgba(169,164,255,.35); backdrop-filter:blur(10px);
+  box-shadow:0 12px 34px rgba(0,0,0,.5), 0 0 24px rgba(169,164,255,.15)}
+.sel-dock.in{animation:dockIn .35s cubic-bezier(.3,1.4,.5,1) both}
+@keyframes dockIn{from{transform:translate(-50%, 30px); opacity:0}to{transform:translate(-50%, 0); opacity:1}}
+.dock-what{font-size:12.5px; color:#dfe3ee; margin-right:6px; white-space:nowrap}
+.dock-what span{color:#97a0b8; margin-left:6px}
+.dock-btn{--c:#A9A4FF; display:inline-flex; align-items:center; gap:6px; height:34px; padding:0 12px; border-radius:99px; border:0; cursor:pointer; font:inherit; font-weight:650; font-size:13px; color:#fff;
+  background:color-mix(in srgb, var(--c) 28%, #1d2232); transition:transform .12s, background .2s}
+.dock-btn svg{width:16px; height:16px; stroke:var(--c); fill:none; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round}
+.dock-btn:hover{background:color-mix(in srgb, var(--c) 45%, #1d2232); transform:translateY(-1px)}
+.dock-btn:active{transform:scale(.95)}
+.dock-x{width:30px; height:30px; border-radius:50%; border:0; background:transparent; color:#97a0b8; cursor:pointer; font-size:13px}
+.dock-x:hover{background:rgba(255,255,255,.08); color:#fff}
+
+.spark{position:fixed; z-index:60; width:7px; height:7px; border-radius:2px; pointer-events:none; transform:translate(-50%,-50%); animation:spark .85s cubic-bezier(.2,.7,.4,1) forwards}
+@keyframes spark{0%{transform:translate(-50%,-50%) scale(1) rotate(0); opacity:1}100%{transform:translate(calc(-50% + var(--dx)), calc(-50% + var(--dy) + 30px)) scale(.4) rotate(220deg); opacity:0}}
+
+.fit-quick{display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:10px}
+.chip-btn{height:30px; padding:0 14px; border-radius:99px; border:1px solid rgba(169,164,255,.35); background:rgba(169,164,255,.08); color:#e6e8f2; font:600 13px "JetBrains Mono", monospace; cursor:pointer; transition:transform .12s, background .2s}
+.chip-btn:hover{background:rgba(169,164,255,.22); transform:translateY(-1px)}
+.chip-btn:active{transform:scale(.95)}
+@media (prefers-reduced-motion: reduce){.tool.wake,.sel-dock.in,.edit-steps li.now i{animation:none}}
+.tab-row{display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--line); margin-top:2px}
+.tab-row .tabs{flex:1; min-width:0; border-bottom:0; margin-top:0; align-self:flex-end}
+.studio-steps{display:flex; align-items:center; padding-right:4px}
+@media (max-width:980px){.studio-steps{display:none}}
