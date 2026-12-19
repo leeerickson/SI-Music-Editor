@@ -1706,7 +1706,7 @@
     }
     sparkles(g, d, xp, W, waveTop, waveH, tp);
     S.loupe = null;
-    if (!playing && xp >= 0 && xp <= W) loupe(g, d, xp, W, waveTop, tp, waveH);   // only while paused or stopped
+    if (scrub && xp >= 0 && xp <= W) loupe(g, d, xp, W, waveTop, tp, waveH);   // only while the playhead is held (Lee)
     g.setTransform(1, 0, 0, 1, 0, 0);
   }
   /** The loupe over the playhead while paused: about half a second of the music around it, close up, with the beats, for

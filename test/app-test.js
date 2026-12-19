@@ -90,7 +90,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await shot(w, '04b-whole-song');
     await w.click('#btnZoomAll'); assert.strictEqual(await w.locator('#zoomLabel').innerText(), '4 eights');
   });
-  await t('drag the playhead by its handle (the loupe shows it close up)', async () => {
+  await t('drag the playhead by its handle', async () => {
     await w.evaluate(() => { const S = window.SME; S.stop(); S.sel = null; S.view.start = 0; S.refresh(); });
     const p = await w.evaluate(() => { const S = window.SME, r = document.getElementById('cv').getBoundingClientRect(), sp = S.span ? S.span() : null; return { x: r.left + (S.now() - S.view.start) / (window.SME.spanSec()) * r.width, y: r.top + 60, w: r.width }; });
     const t0 = await w.evaluate(() => window.SME.now());
@@ -99,15 +99,17 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(t1 > t0 + 0.5, `the playhead moved: ${t0} -> ${t1}`);
     assert.strictEqual(await w.evaluate(() => window.SME.sel), null, 'dragging the playhead selects nothing');
   });
-  await t('the loupe sits over the playhead while paused, and hides while playing', async () => {
-    const at = tt => w.evaluate(tt => { const S = window.SME; S.view.start = 0; S.seek(tt); return { l: S.loupe, W: document.getElementById('cv').getBoundingClientRect().width }; }, tt);
-    const m = await at(await w.evaluate(() => window.SME.spanSec() / 2));
-    assert(m.l && Math.abs(m.l.x + m.l.w / 2 - m.l.playX) < 1, 'centred on the playhead: ' + JSON.stringify(m)); await shot(w, '04c-loupe');
-    const s = await at(0); assert(s.l && s.l.x >= 0 && s.l.playX >= s.l.x, 'inside the view at the start: ' + JSON.stringify(s));
-    await w.evaluate(() => window.SME.play(2)); await w.waitForTimeout(400);
-    assert.strictEqual(await w.evaluate(() => window.SME.loupe), null, 'hidden while playing'); await shot(w, '04d-loupe-playing');
-    await w.evaluate(() => window.SME.stop()); await w.waitForTimeout(200);
-    assert(await w.evaluate(() => window.SME.loupe), 'back when paused');
+  await t('the magnifier shows only while the playhead is held, centred on it, and hides on release', async () => {
+    await w.evaluate(() => { const S = window.SME; S.stop(); S.sel = null; S.view.start = 0; S.seek(S.spanSec() / 2); S.refresh(); });
+    assert.strictEqual(await w.evaluate(() => window.SME.loupe), null, 'not shown just for being paused');
+    const p = await w.evaluate(() => { const S = window.SME, r = document.getElementById('cv').getBoundingClientRect(); return { x: r.left + (S.now() - S.view.start) / S.spanSec() * r.width, y: r.top + 100, w: r.width }; });
+    await w.mouse.move(p.x, p.y); await w.mouse.down();
+    const m = await w.evaluate(() => window.SME.loupe);
+    assert(m && Math.abs(m.x + m.w / 2 - m.playX) < 1 && m.zoom === 2, 'centred on the playhead while held: ' + JSON.stringify(m));
+    await w.mouse.move(p.x + p.w * 0.05, p.y, { steps: 3 });
+    assert(await w.evaluate(() => window.SME.loupe), 'follows while dragging'); await shot(w, '04c-loupe');
+    await w.mouse.up();
+    assert.strictEqual(await w.evaluate(() => window.SME.loupe), null, 'hidden when the mouse is let go');
   });
   await t('plays, with the count-along click', async () => {
     await w.check('#chkClick', { force: true });
