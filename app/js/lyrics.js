@@ -79,7 +79,7 @@
     return false;
   }
 
-  const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+  const fmt = t => { t = Math.round(t * 10) / 10; return `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`; };
   function asText(placed) {
     return placed.filter(p => p.text).map(p => `${fmt(p.t).padStart(7)}  ${p.eight ? `8 #${p.eight}, count ${p.count}` : 'before the count'}`.padEnd(30) + p.text).join('\n');
   }

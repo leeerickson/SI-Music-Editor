@@ -57,6 +57,9 @@
     const lay = Counts.layout(map), st = [];
     for (let i = 0; i < map.beats.length; i++) if (lay.count[i] === 1 && lay.phrase[i] >= 0) st.push(i);
     if (!st.length || st[0] !== 0) { if (st.length && st[0] < lay.P) st[0] = 0; else st.unshift(0); }
+    // a stub of a few beats after the last full 8 (a held last chord, one beat too many in the fade) joins that 8,
+    // so it can't throw out how the whole song is cut up
+    if (st.length > 1 && map.beats.length - st[st.length - 1] < Math.ceil(lay.P / 2)) st.pop();
     return st;
   }
 

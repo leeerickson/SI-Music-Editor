@@ -131,7 +131,7 @@
   /** The counts as text: one line per phrase, "1  0:12.34" style, for teachers to print or paste. */
   function asText(map, name) {
     const lay = layout(map), lines = [`${name}`, `Counts of ${lay.P}, ${Math.round(tempo(map).bpm)} BPM`, ''];
-    const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
+    const fmt = t => { t = Math.round(t * 100) / 100; return `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`; };
     for (let i = 0; i < map.beats.length; i++) if (lay.count[i] === 1) lines.push(`${lay.phrase[i] < 0 ? 'pickup' : 'Eight ' + (lay.phrase[i] + 1)}\t${fmt(map.beats[i])}`);
     return lines.join('\n') + '\n';
   }

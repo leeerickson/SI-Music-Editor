@@ -242,10 +242,20 @@ const refDir = path.join(R, 'test', 'ref');
       }
     }
   });
+  await t('one beat too many at the very end does not change the sections', () => {
+    const Syn = require('./synth-song.js'), s = Syn.make(Syn.ROCK, { bpm: 124 }), B = s.map.beats, per = B[1] - B[0];
+    const more = { ...s.map, beats: [...B, B[B.length - 1] + per], strength: [...s.map.strength, 1], isDown: [...s.map.isDown, true] };
+    const names = m => { const cr = Keys.chroma(s.ch, s.sr, m.beats); return Sections.list(m, Sections.detect(m, cr, Sections.energy(s.ch, s.sr, m.beats))).map(x => `${x.label}@${x.a / 8}`).join(' '); };
+    assert.strictEqual(names(more), names(s.map));
+  });
   await t('a song that hardly changes is still cut into sections of at most 8 eights', () => {
     const Syn = require('./synth-song.js'), s = Syn.make([['Verse', 26, { chords: ['Am', 'F', 'C', 'G'], loud: 0.55, drums: 1 }]], { bpm: 120 });
     const cr = Keys.chroma(s.ch, s.sr, s.map.beats), L = Sections.list(s.map, Sections.detect(s.map, cr, Sections.energy(s.ch, s.sr, s.map.beats)));
     assert(L.length >= 4 && L.every(x => x.b - x.a <= 64), L.map(x => `${x.name} ${(x.b - x.a) / 8}`).join(', '));
+  });
+  await t('times never show 60 seconds (1:59.97 is 2:00.0)', () => {
+    const Lyrics = require(path.join(R, 'app', 'js', 'lyrics.js'));
+    assert.strictEqual(Lyrics.fmt(119.97), '2:00.0'); assert.strictEqual(Lyrics.fmt(59.96), '1:00.0'); assert.strictEqual(Lyrics.fmt(61.24), '1:01.2');
   });
   await t('music theory: chords on every beat of a made-up song, chord moves, 32-count phrases, cut words, endings', () => {
     const Theory = require(path.join(R, 'app', 'js', 'theory.js')), Syn = require('./synth-song.js');
@@ -254,7 +264,7 @@ const refDir = path.join(R, 'test', 'ref');
       const s = Syn.make(form, { bpm }), cr = Keys.chroma(s.ch, s.sr, s.map.beats), ch = Theory.chords(cr, s.map), truth = [];
       for (const [, e, o] of form) for (let x = 0; x < e * 8; x++) { const m = o.chords[Math.floor(x / 4) % o.chords.length].match(/^([A-G][b#]?)(m?)$/); truth.push(NOTE[m[1]] + (m[2] ? 12 : 0)); }
       const ok = truth.filter((c, i) => ch[i] === c).length;
-      assert(ok >= 0.85 * truth.length, `${bpm} BPM: ${ok}/${truth.length} chords right`);
+      assert(ok >= 0.97 * truth.length, `${bpm} BPM: ${ok}/${truth.length} chords right (the bass note tells F from Am and C from Em)`);
       if (form === Syn.POP) {
         const keys = Keys.sections(s.map, cr), secs = Sections.list(s.map, Sections.detect(s.map, cr, Sections.energy(s.ch, s.sr, s.map.beats))), B = s.map.beats;
         // a cut of four whole 8s from a section start is on a phrase; one that starts on the 2nd 8 is not

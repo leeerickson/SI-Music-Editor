@@ -15,8 +15,11 @@
   const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
   const MAJ = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
   const MIN = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
-  const keyName = k => k < 0 ? '' : `${NAMES[k % 12]} ${k < 12 ? 'major' : 'minor'}`;
-  const short = k => k < 0 ? '' : `${NAMES[k % 12]}${k < 12 ? '' : 'm'}`;
+  // the usual spelling of each key: D♭ major (not C♯, seven sharps), G♯ minor (not A♭, seven flats)
+  const MAJ_N = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'], MIN_N = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'B♭', 'B'];
+  const spell = k => (k < 12 ? MAJ_N : MIN_N)[k % 12];
+  const keyName = k => k < 0 ? '' : `${spell(k)} ${k < 12 ? 'major' : 'minor'}`;
+  const short = k => k < 0 ? '' : `${spell(k)}${k < 12 ? '' : 'm'}`;
 
   function fftOf(n) {
     const lv = Math.log2(n) | 0, rev = new Uint32Array(n), cos = new Float64Array(n / 2), sin = new Float64Array(n / 2);
@@ -62,8 +65,11 @@
     const tuning = cx || cy ? Math.atan2(cy, cx) / (2 * Math.PI) : 0;   // semitones, -0.5 .. 0.5
     const pc = new Int8Array(N / 2).fill(-1);
     for (let b = 1; b < N / 2; b++) { const f = b * r / N; if (f >= 98 && f <= 2100) pc[b] = ((Math.round(69 + 12 * Math.log2(f / 440) - tuning) % 12) + 12) % 12; }
-    const nb = beats.length, out = new Float32Array(nb * 12), cnt = new Float32Array(nb);
-    out.tuning = tuning;
+    // the bass line on its own (40-200 Hz): it usually plays the chord's root, which tells F (F A C) from Am (A C E)
+    const pcB = new Int8Array(N / 2).fill(-1);
+    for (let b = 1; b < N / 2; b++) { const f = b * r / N; if (f >= 40 && f < 200) pcB[b] = ((Math.round(69 + 12 * Math.log2(f / 440) - tuning) % 12) + 12) % 12; }
+    const nb = beats.length, out = new Float32Array(nb * 12), cnt = new Float32Array(nb), bass = new Float32Array(nb * 12), cntB = new Float32Array(nb), frB = new Float64Array(12);
+    out.tuning = tuning; out.bass = bass;
     let bi = 0;
     for (let p = 0; p + N <= n; p += H) {
       const tc = (p + N / 2) / r;
@@ -75,8 +81,12 @@
       if (mx < 1e-4) continue;                                  // silence says nothing about the key
       for (let q = 0; q < 12; q++) out[bi * 12 + q] += fr[q] / mx;
       cnt[bi]++;
+      frB.fill(0); for (let b = 1; b < N / 2; b++) if (pcB[b] >= 0) frB[pcB[b]] += mag[b] * mag[b];
+      let mb = 0, tb = 0; for (let q = 0; q < 12; q++) { mb = Math.max(mb, frB[q]); tb += frB[q]; }
+      if (mb > 1e-6 && mb > 0.2 * tb) { for (let q = 0; q < 12; q++) bass[bi * 12 + q] += frB[q] / mb; cntB[bi]++; }   // only a clear bass note
     }
     for (let i = 0; i < nb; i++) if (cnt[i]) for (let q = 0; q < 12; q++) out[i * 12 + q] /= cnt[i];
+    for (let i = 0; i < nb; i++) if (cntB[i]) for (let q = 0; q < 12; q++) bass[i * 12 + q] /= cntB[i];
     return out;
   }
   /** Sum of the chroma of beats a..b-1. */

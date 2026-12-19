@@ -8,7 +8,7 @@
   const api = window.sme;
   const TAPES = ['#F2C200', '#E8508A', '#19A7BC', '#45A852', '#F07B24', '#9A6BF7'];
   const ZOOMS = [1, 2, 4, 8, 16, 32, Infinity];   // eights on screen; Infinity = the whole song
-  const CACHE_VERSION = 3; // 2: beats lined up with the drum attacks (0.1.1); 3: tempo changes within a song (0.26)
+  const CACHE_VERSION = 4; // 2: beats lined up with the drum attacks (0.1.1); 3: tempo changes within a song (0.26); 4: free-time songs followed (0.30)
 
   let zoomBefore = 2;
   const S = {
@@ -314,6 +314,7 @@
       S.keys = Keys.sections(S.srcMap, S.chroma);
       S.energy = Sections.energy(S.song.srcCh, S.song.src.sampleRate, S.srcMap.beats);
       S.chords = Theory.chords(S.chroma, S.srcMap);
+      S.keys = Theory.settleKeys(S.keys, S.chords, S.srcMap);   // C major or A minor? the chords say
       // sections the app found itself are found again by a newer finder (the teacher's own names are kept)
       if (!S.sections || (S.secAuto && S.secAuto < SEC_VERSION)) { S.sections = autoSections(); S.secAuto = SEC_VERSION; save(); }
     }
@@ -582,7 +583,7 @@
     return out.join('  ');
   }
   const countPhrases = () => { let n = 0; for (let i = 0; i < S.lay.count.length; i++) if (S.lay.count[i] === 1 && S.lay.phrase[i] >= 0) n++; return n; };
-  function fmt(t, dec = 1) { t = Math.max(0, t); const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(dec).padStart(dec ? 3 + dec : 2, '0')}`; }
+  function fmt(t, dec = 1) { t = Math.round(Math.max(0, t) * 10 ** dec) / 10 ** dec; const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(dec).padStart(dec ? 3 + dec : 2, '0')}`; }
   const phraseName = i => S.lay.phrase[i] < 0 ? 'Pickup' : `${S.lay.P === 6 ? 'Six' : 'Eight'} ${S.lay.phrase[i] + 1}`;
 
   /** The Edit tab's 1-2-3 (drag the counts, pick a tool, listen) and the tool dock along the bottom of the window. */
@@ -679,7 +680,7 @@
   const applySections = (fn, label) => change(S.srcMap, S.edit, label, true, fn(S.sections.map(x => ({ ...x }))));
 
   // ---------- sections ----------
-  const SEC_VERSION = 2;   // the section finder; sections found by an older one are found again
+  const SEC_VERSION = 3;   // the section finder; sections found by an older one are found again
   /** The app's own guess at the sections, from the music and (when the song has timed lyrics) the words. */
   /** The lyric lines in song time (with the teacher's nudge), or null. */
   const srcLyrics = () => S.lyrics && S.lyrics.lines && S.lyrics.lines.length ? S.lyrics.lines.map(l => ({ t: l.t + (S.lyrics.shift || 0), text: l.text })) : null;

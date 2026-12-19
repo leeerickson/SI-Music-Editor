@@ -73,7 +73,7 @@ async function analyse(x, opts = {}, progress = () => {}) {
   // The model is accurate to about +-10 ms per beat; a local straight-line fit over +-4 beats takes most of that
   // jitter out while still following songs that speed up or slow down. (Snapping to attacks was tried and made it
   // worse on drum loops: it catches hi-hats.)
-  const smooth = b => BC.smoothBeats(b, b.map(() => 0));
+  const smooth = b => BC.smoothBeats(b, b.map(() => 0), 4, 0.03);
   // The model can also sit a steady 20-50 ms after the drum hits on some mixes (Lee's "Rodeo In Space": 40 ms), so
   // the beats are then moved onto the real attacks by the median distance over 17 beats, and evened out again.
   const curve = BC.attackCurve(x);
@@ -94,7 +94,8 @@ async function analyse(x, opts = {}, progress = () => {}) {
   const parity = BC.phraseParity(barStarts, feat);
   const anchors = Counts.anchorsFromBars(isDown, bars.meter, parity);
   progress(1, 'Done');
-  return { engine, device: gpu && gpuCheck && gpuCheck.ok ? 'gpu' : engine === 'beat-this' ? 'cpu' : '', gpuCheck, note, meter: bars.meter, beats: beats.map(v => +Math.max(0, v).toFixed(4)), strength: strength.map(v => +v.toFixed(3)), isDown, anchors, seconds: (Date.now() - t0) / 1000 };
+  const keep = opts.keepAct ? { act, dact } : {};   // for tools/accuracy.js
+  return { ...keep, engine, device: gpu && gpuCheck && gpuCheck.ok ? 'gpu' : engine === 'beat-this' ? 'cpu' : '', gpuCheck, note, meter: bars.meter, beats: beats.map(v => +Math.max(0, v).toFixed(4)), strength: strength.map(v => +v.toFixed(3)), isDown, anchors, seconds: (Date.now() - t0) / 1000 };
 }
 module.exports = { analyse, loadOrt };
 

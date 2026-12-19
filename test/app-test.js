@@ -613,12 +613,12 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     app = await launch(); w = await app.firstWindow(); w.on('pageerror', e => errors.push(e.message)); await w.waitForSelector('#drop'); await w.waitForFunction(() => window.SME && window.SME.open, null, { timeout: 20000 });
     await w.evaluate(f => window.SME.open(f), song);
     const hash = await w.evaluate(() => window.SME.song.hash), orig = await w.evaluate(h => window.sme.cacheGet(h), hash);
-    assert.strictEqual(orig.version, 3);
+    assert.strictEqual(orig.version, 4);
     const reopen = async worked => {
       const old = JSON.parse(JSON.stringify(orig)), d = old.detected;
       for (const k of ['beats', 'strength', 'isDown']) d[k] = d[k].slice(0, -4);   // an older map: four beats short
       old.map = JSON.parse(JSON.stringify(d)); if (worked) old.map.anchors = [d.anchors[0] + 1];
-      Object.assign(old, { version: 2, speed: 0.9, sections: null, secAuto: 0, edit: { segs: [{ t0: 0, t1: 40 }], fadeOut: 0 } });
+      Object.assign(old, { version: 3, speed: 0.9, sections: null, secAuto: 0, edit: { segs: [{ t0: 0, t1: 40 }], fadeOut: 0 } });
       old.edit.segs[0].t1 = await w.evaluate(() => window.SME.song.src.duration);
       await w.evaluate(([h, c]) => window.sme.cachePut(h, c), [hash, old]);
       await w.evaluate(f => window.SME.open(f), song);

@@ -18,8 +18,8 @@
 }(typeof self !== 'undefined' ? self : this, function (Counts, Edit, Keys) {
   'use strict';
   const N = Keys.NAMES;
-  const name = c => (c < 0 ? '' : N[c % 12] + (c >= 12 ? 'm' : ''));
-  const root = c => c % 12, minor = c => c >= 12;
+  const name = c => (c < 0 ? '' : Keys.short(c));   // D♭, C♯m, G♯m: spelt the usual way
+  const root = c => c % 12, minor = c => c >= 12, BASS_W = 0.3;
 
   // chord templates: root 1, third 0.8, fifth 0.8 (a little of the 7th is common, so it isn't punished)
   const TPL = [];
@@ -39,6 +39,9 @@
       const v = cr.subarray ? cr.subarray(i * 12, i * 12 + 12) : cr.slice(i * 12, i * 12 + 12);
       let tot = 0; for (let q = 0; q < 12; q++) tot += v[q] || 0;
       for (let c = 0; c < 24; c++) em[i * S + c] = tot > 0 ? corr(v, TPL[c]) : -1;
+      // the bass note: a chord whose root is in the bass gains, one whose root isn't loses a little (only where the bass is clear)
+      const bs = cr.bass; let bt = 0; if (bs) for (let q = 0; q < 12; q++) bt += bs[i * 12 + q];
+      if (bt > 0 && tot > 0) for (let c = 0; c < 24; c++) { const b = bs[i * 12 + root(c)]; em[i * S + c] += BASS_W * (b - 0.5); }
       em[i * S + NONE] = tot > 0 ? 0.25 : 1;
     }
     const score = new Float64Array(S), next = new Float64Array(S), back = new Int8Array(n * S);
@@ -154,5 +157,23 @@
     return { home, chord: c, text: home ? `ends on ${name(c)}, the home chord: it sounds finished` : `ends on ${name(c)} (${roman(c, k)}), not the home chord ${N[k % 12]}${k >= 12 ? 'm' : ''}: it may sound unfinished` };
   }
 
-  return { chords, name, roman, inKey, motion, phrases, cutLine, joins, ending };
+  /** A major key and its relative minor share every note (C major, A minor), so the notes alone can't tell them
+   *  apart; the chords can. The key whose home chord the song leans on (on the 1s and 5s, and where it starts and
+   *  ends) is the song's key. Returns the key to use (Keys numbering), changing only between the two relatives. */
+  function homeKey(song, ch, map) {
+    if (song < 0 || !ch || !ch.length) return song;
+    const rel = song < 12 ? ((song + 9) % 12) + 12 : (song - 12 + 3) % 12;   // C major <-> A minor
+    const lay = Counts.layout(map); let a = 0, b = 0;
+    for (let i = 0; i < ch.length; i++) { const w = lay.count[i] === 1 ? 2 : lay.count[i] === Math.floor(lay.P / 2) + 1 ? 1.2 : 0.5; if (ch[i] === song) a += w; else if (ch[i] === rel) b += w; }
+    const sure = []; for (let i = 0; i < ch.length; i++) if (ch[i] >= 0) sure.push(ch[i]);
+    const ends = [sure.slice(0, 8), sure.slice(-8)];                         // songs mostly start and end at home
+    for (const e of ends) for (const c of e) { if (c === song) a += 1.5; else if (c === rel) b += 1.5; }
+    return b > 1.25 * a + 4 ? rel : song;
+  }
+  /** Keys.sections' answer with the song's key settled by homeKey (the 8s in that key move with it). */
+  function settleKeys(keys, ch, map) {
+    const k = homeKey(keys.song, ch, map); if (k === keys.song) return keys;
+    return { ...keys, key: keys.key.map(x => x === keys.song ? k : x), song: k };
+  }
+  return { chords, name, roman, inKey, motion, phrases, cutLine, joins, ending, homeKey, settleKeys };
 }));

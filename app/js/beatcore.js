@@ -210,7 +210,7 @@
     } else period = acPeriod;
     if (opts.period) period = opts.period;
     const local = (!opts.period && pk.length >= 12 && tempoCurve(pk, n, fps, opts.curve)) || new Float64Array(n).fill(period);
-    const tight = opts.tightness ?? 150;
+    const tight = opts.tightness ?? 40;   // loose enough to follow a free-time ballad; tempoCurve keeps steady songs steady
     const score = new Float64Array(n), back = new Int32Array(n).fill(-1);
     const obs = new Float64Array(n); for (let i = 0; i < n; i++) obs[i] = act[i] - 0.1; // a little cost for a beat in silence
     for (let i = 0; i < n; i++) {
@@ -408,7 +408,7 @@
 
   /** Evens out beats that have no attack of their own (a held chord, a rest in the drums): each is put where its
    *  neighbours (+-4 beats, those on attacks counting more) say it should be. A beat on an attack stays where it is. */
-  function smoothBeats(beats, onAttack, R = 4) {
+  function smoothBeats(beats, onAttack, R = 4, maxMove = Infinity) {
     const n = beats.length, out = beats.slice();
     for (let i = 0; i < n; i++) {
       let sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
@@ -419,7 +419,9 @@
       }
       const den = sw * sxx - sx * sx; if (sw < 2 || Math.abs(den) < 1e-9) continue;
       const slope = (sw * sxy - sx * sy) / den, icpt = (sy - slope * sx) / sw, pred = icpt + slope * i;
-      if (!onAttack[i]) out[i] = pred;
+      // jitter is taken out; a beat further off the line than maxMove is the music itself moving (a held note, a
+      // free-time ballad), so it stays where the model heard it
+      if (!onAttack[i] && Math.abs(pred - beats[i]) <= maxMove) out[i] = pred;
     }
     return out;
   }
