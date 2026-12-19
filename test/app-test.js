@@ -528,6 +528,15 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(/^sme-/.test(pj.project.uid) && again.project.uid === pj.project.uid, 'saving the song again keeps its dance id');
     assert(again.project.updated >= pj.project.updated);
     assert(/Saved .*\.dance/.test(await w.locator('#saveInfo').innerText()));
+    // slowed down: the .dance has the slowed audio, with its BPM and beat times to match
+    await w.evaluate(() => window.SME.setSpeed(0.8));
+    const slow = Zip.unzip(await saveAs('slow.dance', () => window.SME.saveDance())), sj = JSON.parse(slow['project.json'].toString('utf8'));
+    const wav = slow['media/audio.wav'], wsr = wav.readUInt32LE(24), wch = wav.readUInt16LE(22), wdata = wav.indexOf('data') + 8, wlen = (wav.length - wdata) / (wch * 3) / wsr;
+    assert(Math.abs(sj.project.bpm - info.bpm * 0.8) < 0.2, `BPM at 80%: ${sj.project.bpm}`);
+    assert(Math.abs(wlen - info.dur / 0.8) < 0.1, `slowed audio: ${wlen} s, expected ${info.dur / 0.8}`);
+    assert(Math.abs(sj.si.beats[1] - sj.si.beats[0] - 60 / sj.project.bpm) < 0.02, 'beats in the slowed song\'s time');
+    assert(Math.abs(sj.si.beats[sj.si.beats.length - 1] - pj.si.beats[pj.si.beats.length - 1] / 0.8) < 0.02, 'last beat moved with the speed');
+    await w.evaluate(() => window.SME.setSpeed(1));
     await shot(w, '17-save');
     const projFile = path.join(userData, 'song.simusic');
     const proj = JSON.parse((await saveAs('song.simusic', () => window.SME.saveProject())).toString('utf8'));
