@@ -410,6 +410,15 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await shot(w, '15-lyrics-on-counts');
     await w.evaluate(() => document.querySelector('#lyrPanel').scrollIntoView()); await shot(w, '16-lyrics-panel');
   });
+  if (process.env.SME_TABSHOTS) await t('pictures of each whole tab (SME_TABSHOTS)', async () => {
+    fs.mkdirSync(process.env.SME_TABSHOTS, { recursive: true });
+    await w.evaluate(() => { window.SME.stop(); const st = document.createElement('style'); st.id = 'tabshots'; st.textContent = 'html,body{height:auto!important;overflow:visible!important} main{overflow:visible!important} .next-dock,.sel-dock{display:none!important}'; document.head.append(st); });
+    for (const n of ['counts', 'song', 'edit', 'save']) {
+      await tab(w, n); await w.waitForTimeout(900);
+      await w.locator(`.tab-page[data-tab=${n}]`).screenshot({ path: path.join(process.env.SME_TABSHOTS, `tab-${n}.png`) });
+    }
+    await w.evaluate(() => document.getElementById('tabshots').remove());
+  });
   await t('Audio Fixer and Mid Verb: every plugin control with its defaults, presets, heard live, saved song has them in', async () => {
     await tab(w, 'sound');
     await w.evaluate(() => document.querySelector('.fxp').scrollIntoView());
