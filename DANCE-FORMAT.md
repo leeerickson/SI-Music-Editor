@@ -55,7 +55,7 @@ Readers must ignore fields they don't know and keep them when they write the fil
 | `props` | `[{ id, kind, name, … }]` set pieces |
 | `stage` | `{ w, d, spike, labels, floor, bg? }` in feet |
 | `peaks` | 1600 numbers 0..1, the waveform |
-| `audio` | `{ name, duration, demo? }` |
+| `audio` | `{ name, duration, demo?, processed? }`; `processed`: see *Sound already processed* below |
 | `video` | `{ name, offset, mirror }` or null |
 
 Beat `b` (counted from 0) is count `b % phrase + 1` of 8-count `floor(b / phrase) + 1`.
@@ -93,10 +93,34 @@ Apps that read `si.beats` copy the beats from `project.offset` on into `project.
 
 A file with no `studio` block is a teacher copy.
 
+### Sound already processed
+
+When the SI Music Editor saves a song with SI Audio Fixer or SI Mid Verb switched on, those effects
+are already in the music. The players must not add them a second time.
+
+`project.audio.processed` says which ones, with the preset used (or `true`):
+
+```json
+"processed": { "fixer": "OrbitalDebris Default", "verb": "Studio Booth", "by": "si-music-editor", "version": "0.28.0" }
+```
+
+A missing `processed`, or a missing or `false` `fixer`/`verb`, means that effect is not in the music.
+
+The same note goes into music files the Music Editor saves:
+
+- **MP3**: an ID3v2 `TXXX` frame, description `SI_PROCESSED`, UTF-8 text (encoding byte 3), with the same
+  JSON as above.
+- **WAV**: a `LIST`/`INFO` chunk, before the `data` chunk, with an `ICMT` comment holding `SI_PROCESSED=` and the same JSON.
+
+What the players do: while such a song plays, **Recital Show Player** and **SI Class Player** turn their own
+Audio Fixer and/or Mid Verb off (only the ones in the note) and show why; for every other song they use
+the teacher's settings as before. The **Choreography Workbook** has no effects; it keeps the note when it
+saves the dance again.
+
 ## What each app does with it
 
 - **SI Music Editor** writes the music, `bpm`, `offset`, `sections`, `peaks` and `si`. Saving the
-  same song again keeps its `uid`.
+  same song again keeps its `uid`. It notes the effects already in the music (`audio.processed`).
 - **Choreography Workbook** opens and writes everything. It reads `si.beats` into `project.beats`.
   It can save a teacher, student or show copy.
 - **SI Class Player** opens any `.dance` for practice: counts and sections on the waveform, loop a

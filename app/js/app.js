@@ -1467,6 +1467,16 @@
     const tag = `${edited ? ' (edited)' : ''}${sped ? ` (${Math.round(r * 100)}%)` : ''}${polished ? ' (polished)' : ''}`;
     return { ch, sr, r, edited, sped, polished, tag };
   }
+  /** The "sound already processed" note (DANCE-FORMAT.md): which of Audio Fixer and Mid Verb are in the saved music,
+   *  with the preset used, so the players don't add them a second time. null when neither is. */
+  function processedNote(f) {
+    if (!f.polished) return null;
+    const preset = (sel, on) => { if (!on) return undefined; const o = $(sel).selectedOptions[0]; return o && o.value && o.value !== 'fresh' ? o.textContent.trim() : true; };
+    const n = { fixer: preset('fxPreset', S.fx.fixer.on), verb: preset('fxVerbPreset', S.fx.verb.on) };
+    if (!n.fixer) delete n.fixer; if (!n.verb) delete n.verb;
+    return n.fixer || n.verb ? { ...n, by: 'si-music-editor', version: appVersion } : null;
+  }
+  const wavOf = f => { const n = processedNote(f); return Edit.encodeWav(f.ch, f.sr, 24, n ? { comment: 'SI_PROCESSED=' + JSON.stringify(n) } : {}); };
   /** What will be saved, in a line. */
   function showSaveWhat() {
     if (!S.song) return;
@@ -1486,14 +1496,16 @@
     // a true-peak limit at -1 dBTP first: an MP3 decoder rebuilds the waves between samples, and a song levelled to 98%
     // would clip there. LAME gets the float audio as it is (no dither: it has no fixed bit depth to dither to)
     const safe = Mp3.truePeak(f.ch, f.sr, -1).channels;
-    return Mp3.encode(await mp3Mod, safe, f.sr, { kbps: 320, quality: 0,
+    const note = processedNote(f);
+    const mp3 = await Mp3.encode(await mp3Mod, safe, f.sr, { kbps: 320, quality: 0,
       tags: { TIT2: found.title || baseName(), TPE1: found.artist || '', TALB: found.album || '', TBPM: t.bpm ? Math.round(t.bpm * f.r) : '', TKEY: k ? k.short : '', COMM: 'Edited with SI Music Editor' },
       onProgress: p => { saveNote(`Making the MP3… ${Math.round(p * 100)}%`); return new Promise(res => setTimeout(res, 0)); } });
+    return note ? Mp3.addTxxx(mp3, 'SI_PROCESSED', JSON.stringify(note)) : mp3;
   }
   const saveSong = guard(async () => {
     const f = await renderFinal();
     saveNote('Writing the WAV file…');
-    const where = await api.saveWav(`${baseName()}${f.tag}.wav`, Edit.encodeWav(f.ch, f.sr, 24));
+    const where = await api.saveWav(`${baseName()}${f.tag}.wav`, wavOf(f));
     saveNote(where ? `Saved <b>${esc(where.split(/[\\/]/).pop())}</b> (24-bit WAV).` : '');
   });
   const saveMp3 = guard(async () => {
@@ -1504,14 +1516,14 @@
   });
   /** The .dance file's contents for the finished song f (music inside as WAV or MP3). */
   async function danceFile(f, kind, mp3) {
-    const bytes = kind === 'mp3' ? mp3 || await mp3Bytes(f) : Edit.encodeWav(f.ch, f.sr, 24);
+    const bytes = kind === 'mp3' ? mp3 || await mp3Bytes(f) : wavOf(f);
     const found = S.found || {}, title = found.title || baseName(), k = keyNames(), fx = [];
     if (S.fx.fixer.on) fx.push('SI Audio Fixer'); if (S.fx.verb.on) fx.push('SI Mid Verb');
     const runs = secRuns().map(r => ({ name: S.secList[r.k] ? S.secList[r.k].name : 'Section', label: S.secList[r.k] ? S.secList[r.k].label : '', a: r.a }));
     // one id per song, kept with the song: the Workbook and the players update the dance they have when it's saved again
     if (!S.danceUid) { S.danceUid = 'sme-' + (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2, 14)); save(); }
     const data = Dance.project({ uid: S.danceUid, map: S.map, rate: f.r, title, artist: found.artist || '', audioName: `${title}${f.tag}.${kind}`, duration: f.ch[0].length / f.sr,
-      channels: f.ch, runs, lyrics: S.lyrPlaced || [], key: k, version: appVersion, effects: fx.join(', '), source: S.song.name });
+      channels: f.ch, runs, lyrics: S.lyrPlaced || [], key: k, version: appVersion, effects: fx.join(', '), source: S.song.name, processed: processedNote(f) });
     return { kind: 'dance', name: `${title}${f.tag}.dance`, data, audio: { ext: kind, bytes } };
   }
   const saveDance = guard(async () => {
@@ -1552,7 +1564,7 @@
     $('sendInfo').textContent = 'Getting the files ready…';
     if (pick.includes('mp3')) files.push({ kind: 'mp3', name: `${baseName()}${f.tag}.mp3`, bytes: mp3 });
     if (pick.includes('dance')) files.push(await danceFile(f, $('sendDanceMp3').checked ? 'mp3' : 'wav', mp3));
-    if (pick.includes('wav')) files.push({ kind: 'wav', name: `${baseName()}${f.tag}.wav`, bytes: Edit.encodeWav(f.ch, f.sr, 24) });
+    if (pick.includes('wav')) files.push({ kind: 'wav', name: `${baseName()}${f.tag}.wav`, bytes: wavOf(f) });
     if (pick.includes('counts')) files.push({ kind: 'text', name: `${baseName()} counts.txt`, text: countsText() });
     if (pick.includes('project')) files.push({ kind: 'project', name: `${baseName()}.simusic`, data: projectData() });
     const w = await api.outWrite(`To send/${title}`, files), total = w.files.reduce((a, x) => a + x.size, 0);

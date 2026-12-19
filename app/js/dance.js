@@ -45,7 +45,7 @@
       project: {
         uid: o.uid || 'sme-' + Math.random().toString(36).slice(2, 10), updated: Date.now(), base: 0, title, style: '',
         bpm, offset, phrase: P, sections, notes: {}, dancers: [], formations: [], props: [], stage: null,
-        peaks: o.channels ? peaks(o.channels) : null, audio: { name: o.audioName || title, duration }, video: null,
+        peaks: o.channels ? peaks(o.channels) : null, audio: { name: o.audioName || title, duration, ...(o.processed ? { processed: o.processed } : {}) }, video: null,
       },
       si: {
         app: 'si-music-editor', version: o.version || '', source: o.source || '', artist: o.artist || '', title,

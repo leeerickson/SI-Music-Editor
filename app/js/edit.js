@@ -471,15 +471,19 @@
   }
 
   /** A WAV file (24-bit PCM) of the channels. */
-  function encodeWav(channels, sr, bits = 24) {
+  /** opts.comment: a LIST/INFO ICMT comment, written before the music (players read only the start of a file). */
+  function encodeWav(channels, sr, bits = 24, opts = {}) {
     const nc = channels.length, n = channels[0].length, bps = bits / 8, data = n * nc * bps;
-    const buf = new ArrayBuffer(44 + data), v = new DataView(buf);
+    const cm = opts.comment ? new TextEncoder().encode(opts.comment) : null, cmLen = cm ? cm.length + 1 : 0, cmPad = cmLen + (cmLen & 1);
+    const list = cm ? 12 + 8 + cmPad : 0;   // 'LIST' size 'INFO' + 'ICMT' size text\0 (padded to even)
+    const buf = new ArrayBuffer(44 + list + data), v = new DataView(buf);
     const str = (p, s) => { for (let i = 0; i < s.length; i++) v.setUint8(p + i, s.charCodeAt(i)); };
-    str(0, 'RIFF'); v.setUint32(4, 36 + data, true); str(8, 'WAVE'); str(12, 'fmt ');
+    str(0, 'RIFF'); v.setUint32(4, 36 + list + data, true); str(8, 'WAVE'); str(12, 'fmt ');
     v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, nc, true); v.setUint32(24, sr, true);
     v.setUint32(28, sr * nc * bps, true); v.setUint16(32, nc * bps, true); v.setUint16(34, bits, true);
-    str(36, 'data'); v.setUint32(40, data, true);
-    const max = Math.pow(2, bits - 1) - 1; let p = 44;
+    if (cm) { str(36, 'LIST'); v.setUint32(40, list - 8, true); str(44, 'INFO'); str(48, 'ICMT'); v.setUint32(52, cmLen, true); new Uint8Array(buf, 56, cm.length).set(cm); }
+    str(36 + list, 'data'); v.setUint32(40 + list, data, true);
+    const max = Math.pow(2, bits - 1) - 1; let p = 44 + list;
     for (let i = 0; i < n; i++) for (let c = 0; c < nc; c++) {
       let x = Math.round(Math.max(-1, Math.min(1, channels[c][i])) * max);
       if (bits === 24) { v.setUint8(p, x & 255); v.setUint8(p + 1, (x >> 8) & 255); v.setUint8(p + 2, (x >> 16) & 255); p += 3; }

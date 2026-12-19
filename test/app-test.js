@@ -550,6 +550,15 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert.strictEqual(pj.si.beats.length, info.n); assert(Math.abs(pj.si.beats[1] - pj.si.beats[0] - 60 / pj.project.bpm) < 0.02, 'beats in the saved song\'s time');
     assert.strictEqual(dance['media/audio.wav'].toString('latin1', 0, 4), 'RIFF');
     assert.deepStrictEqual(pj.studio, { kind: 'teacher', from: 'si-music-editor' });
+    // Audio Fixer and Mid Verb are on: every saved file says so, so the players don't add them again
+    const SIP = require('./si-processed.js'), fxOn = await w.evaluate(() => ({ fixer: window.SME.fx.fixer.on, verb: window.SME.fx.verb.on }));
+    if (fxOn.fixer || fxOn.verb) {
+      const fromMp3 = SIP.fromBytes(new Uint8Array(mp3)), inDance = pj.project.audio.processed, fromWav = SIP.fromBytes(new Uint8Array(dance['media/audio.wav']));
+      assert(inDance && inDance.by === 'si-music-editor' && !!inDance.fixer === fxOn.fixer && !!inDance.verb === fxOn.verb, JSON.stringify(inDance));
+      assert(fromMp3 && !!fromMp3.fixer === fxOn.fixer && !!fromMp3.verb === fxOn.verb, 'MP3 note: ' + JSON.stringify(fromMp3));
+      assert(fromWav && fromWav.fixer === inDance.fixer, 'WAV note: ' + JSON.stringify(fromWav));
+      assert.strictEqual(mp3[at], 0xff, 'the music still starts right after the tags');
+    }
     const again = JSON.parse(Zip.unzip(await saveAs('song2.dance', () => window.SME.saveDance()))['project.json'].toString('utf8'));
     assert(/^sme-/.test(pj.project.uid) && again.project.uid === pj.project.uid, 'saving the song again keeps its dance id');
     assert(again.project.updated >= pj.project.updated);

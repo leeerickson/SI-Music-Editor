@@ -99,5 +99,19 @@
     }
     return { channels: cur, reducedDb: most > 0 ? +(20 * Math.log10(1 - most)).toFixed(2) : 0 };
   }
-  return { encode, id3Size, truePeak, truePeaks };
+  /** The MP3 with a TXXX frame (UTF-8) added to its ID3v2 tag, e.g. SI_PROCESSED (see DANCE-FORMAT.md). LAME writes
+   *  only Latin-1 text, so the frame is put in afterwards; a file without a tag gets an ID3v2.4 one. */
+  function addTxxx(mp3, desc, text) {
+    const u = s => new TextEncoder().encode(s), d = u(desc), t = u(text), body = 1 + d.length + 1 + t.length;
+    const has = mp3.length >= 10 && mp3[0] === 0x49 && mp3[1] === 0x44 && mp3[2] === 0x33 && !(mp3[5] & 0x40), ver = has ? mp3[3] : 4;
+    const ss = n => [(n >> 21) & 127, (n >> 14) & 127, (n >> 7) & 127, n & 127], be = n => [(n >>> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255];
+    const frame = new Uint8Array(10 + body);
+    frame.set([0x54, 0x58, 0x58, 0x58, ...(ver === 4 ? ss(body) : be(body)), 0, 0, 3]); frame.set(d, 11); frame.set(t, 12 + d.length);
+    const oldSize = has ? id3Size(mp3) - 10 - (mp3[5] & 0x10 ? 10 : 0) : 0, rest = has ? mp3.subarray(10) : mp3;
+    const out = new Uint8Array(10 + frame.length + rest.length);
+    out.set(has ? mp3.subarray(0, 10) : [0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0]);
+    out.set(ss(oldSize + frame.length), 6); out.set(frame, 10); out.set(rest, 10 + frame.length);
+    return out;
+  }
+  return { encode, id3Size, addTxxx, truePeak, truePeaks };
 }));

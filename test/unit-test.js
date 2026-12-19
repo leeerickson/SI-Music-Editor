@@ -253,6 +253,22 @@ const refDir = path.join(R, 'test', 'ref');
     const cr = Keys.chroma(s.ch, s.sr, s.map.beats), L = Sections.list(s.map, Sections.detect(s.map, cr, Sections.energy(s.ch, s.sr, s.map.beats)));
     assert(L.length >= 4 && L.every(x => x.b - x.a <= 64), L.map(x => `${x.name} ${(x.b - x.a) / 8}`).join(', '));
   });
+  await t('"sound already processed" notes in WAV and MP3 files, read back by the players\' reader', () => {
+    const SIP = require('./si-processed.js'), Mp3 = require(path.join(R, 'app', 'js', 'mp3.js')), note = { fixer: 'OrbitalDebris Default', verb: true, by: 'si-music-editor', version: '0.31.0' };
+    const ch = [new Float32Array(4410).fill(0.1), new Float32Array(4410).fill(-0.1)];
+    const plain = new Uint8Array(Edit.encodeWav(ch, 44100, 24)), noted = new Uint8Array(Edit.encodeWav(ch, 44100, 24, { comment: 'SI_PROCESSED=' + JSON.stringify(note) }));
+    assert.strictEqual(SIP.fromBytes(plain), null);
+    assert.deepStrictEqual(SIP.fromBytes(noted), { fixer: 'OrbitalDebris Default', verb: true, by: 'si-music-editor' });
+    assert.strictEqual(Edit.sampleRateOf(noted), 44100); assert.strictEqual(noted.length - plain.length, new DataView(noted.buffer).getUint32(40, true) + 8, 'only the LIST chunk was added');
+    const dataAt = noted.length - 4410 * 2 * 3 - 8; assert.strictEqual(String.fromCharCode(...noted.subarray(dataAt, dataAt + 4)), 'data', 'the music comes after the note');
+    // MP3: a fake one with LAME's ID3v2.3 tag, and one without any tag
+    const tag = [0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 12, 0x54, 0x49, 0x54, 0x32, 0, 0, 0, 2, 0, 0, 0, 0x41], frame = [0xff, 0xfb, 0x90, 0x64, 1, 2, 3];
+    for (const f of [new Uint8Array([...tag, ...frame]), new Uint8Array(frame)]) {
+      const out = Mp3.addTxxx(f, 'SI_PROCESSED', JSON.stringify(note));
+      assert.deepStrictEqual(SIP.fromBytes(out), { fixer: 'OrbitalDebris Default', verb: true, by: 'si-music-editor' });
+      assert.deepStrictEqual(Array.from(out.subarray(Mp3.id3Size(out))), frame, 'the audio is untouched, right after the tag');
+    }
+  });
   await t('times never show 60 seconds (1:59.97 is 2:00.0)', () => {
     const Lyrics = require(path.join(R, 'app', 'js', 'lyrics.js'));
     assert.strictEqual(Lyrics.fmt(119.97), '2:00.0'); assert.strictEqual(Lyrics.fmt(59.96), '1:00.0'); assert.strictEqual(Lyrics.fmt(61.24), '1:01.2');
