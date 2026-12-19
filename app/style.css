@@ -576,3 +576,104 @@ canvas.wording{cursor:text}
 .tab-row .tabs{flex:1; min-width:0; border-bottom:0; margin-top:0; align-self:flex-end}
 .studio-steps{display:flex; align-items:center; padding-right:4px}
 @media (max-width:980px){.studio-steps{display:none}}
+
+/* ===== 0.29: Counts, Song and lyrics, and Save made fun and simple ===== */
+/* Counts: the tempo, big, with a ball that bounces on every count */
+.tempo-hero{display:flex; align-items:center; gap:18px; margin:4px 0 10px; padding:12px 16px; border-radius:14px;
+  background:linear-gradient(110deg, rgba(245,196,0,.10), rgba(232,80,138,.07) 45%, rgba(26,168,190,.06)); border:1px solid rgba(255,255,255,.06)}
+.beat-ball{--bc:#F5C400; flex:none; width:58px; height:58px; border-radius:50%; display:grid; place-items:center;
+  background:radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--bc) 70%, #fff), var(--bc) 55%, color-mix(in srgb, var(--bc) 60%, #000));
+  box-shadow:0 6px 18px color-mix(in srgb, var(--bc) 40%, transparent), inset 0 -4px 8px rgba(0,0,0,.25); transition:background .2s}
+.beat-ball span{font:800 26px var(--f-display, inherit); color:#141824; text-shadow:0 1px 0 rgba(255,255,255,.35)}
+.beat-ball.hit{animation:ballHit .32s cubic-bezier(.3,1.6,.5,1)}
+.beat-ball.hit-one{animation:ballOne .45s cubic-bezier(.3,1.6,.5,1)}
+@keyframes ballHit{0%{transform:translateY(-7px) scale(1.08)}100%{transform:none}}
+@keyframes ballOne{0%{transform:translateY(-12px) scale(1.25); box-shadow:0 0 0 10px color-mix(in srgb, var(--bc) 25%, transparent), 0 0 34px var(--bc)}100%{transform:none}}
+.tempo-hero .tempo{display:flex; align-items:center; gap:18px; flex-wrap:wrap; margin:0; border-top:0; padding-top:0}
+.bpm-big{display:flex; align-items:baseline; gap:6px}
+.bpm-big b{font:800 34px var(--f-display, inherit); letter-spacing:-.01em; color:#fff; font-variant-numeric:tabular-nums}
+.bpm-big span{font-size:13px; font-weight:700; color:#c9cfde; letter-spacing:.04em}
+.tempo-facts{display:flex; flex-wrap:wrap; gap:6px; align-items:center}
+.tf{padding:4px 11px; border-radius:99px; font-size:12.5px; font-weight:600; color:#dfe3ee; background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.08); animation:chipin .4s cubic-bezier(.3,1.6,.5,1) backwards}
+.tf:nth-child(2){animation-delay:.06s} .tf:nth-child(3){animation-delay:.12s}
+.tf.ok{color:#bdf2c3; background:rgba(76,175,80,.14); border-color:rgba(76,175,80,.4)}
+.tf.moves{color:#ffe7a3; background:rgba(245,196,0,.12); border-color:rgba(245,196,0,.4)}
+.tf-note{font-size:12px; color:var(--muted)}
+.tempo-hero .join-warn{flex-basis:100%}
+.fix-grid.tools{grid-template-columns:repeat(auto-fill,minmax(190px,1fr)) !important}
+.tool .tool-ico.num{font:800 17px var(--f-display, inherit)}
+
+/* the 1-2-3 guide at the top of a whole tab */
+.tab-guide{margin:2px 0 12px}
+
+/* Song: the cover slides in with a record behind it that spins while the music plays */
+.find-disc{position:relative; width:96px; height:96px; margin-right:34px}
+.find-disc .find-art{position:relative; z-index:1; width:96px; height:96px; border-radius:10px; box-shadow:0 8px 22px rgba(0,0,0,.45)}
+.vinyl{position:absolute; top:4px; left:32px; width:88px; height:88px; border-radius:50%;
+  background:radial-gradient(circle, #E8508A 0 13%, #111 14% 17%, #1b1b1f 18%, #0c0c0e 30%, #1c1c20 31%, #0b0b0d 44%, #1d1d22 45%, #0a0a0c 62%, #19191d 63%, #0b0b0c 100%);
+  box-shadow:0 4px 14px rgba(0,0,0,.5); transition:left .6s cubic-bezier(.3,1.4,.5,1)}
+.find-out.fresh .vinyl{animation:vinylOut .9s cubic-bezier(.3,1.4,.5,1) both .15s}
+@keyframes vinylOut{from{left:4px}to{left:32px}}
+.sme-playing .vinyl{animation:spin 1.8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.find-out.fresh .find-art{animation:artIn .5s cubic-bezier(.3,1.5,.5,1) both}
+@keyframes artIn{from{opacity:0; transform:scale(.7) rotate(-8deg)}}
+.find-out .find-title{font-size:20px}
+.find-links .btn{border-radius:99px; transition:transform .12s, background .2s, border-color .2s}
+.find-links .btn:hover{transform:translateY(-1px)}
+
+/* Song: each fix pops in, one after another */
+.fix-list li{animation:fixIn .4s cubic-bezier(.3,1.5,.5,1) backwards; animation-delay:calc(var(--i, 0) * 70ms)}
+@keyframes fixIn{from{opacity:0; transform:translateY(6px) scale(.94)}}
+
+/* Song: karaoke, the line being sung, big */
+.karaoke{position:sticky; top:0; z-index:2; margin:4px 0 10px; padding:10px 16px; border-radius:12px; text-align:center;
+  background:linear-gradient(100deg, rgba(232,80,138,.16), rgba(169,164,255,.16), rgba(26,168,190,.14)); border:1px solid rgba(169,164,255,.3); backdrop-filter:blur(8px)}
+.k-label{font-size:10.5px; letter-spacing:.12em; text-transform:uppercase; color:#c7c3ff; font-weight:700}
+.k-now{font:750 22px var(--f-display, inherit); color:#fff; margin:2px 0; text-shadow:0 0 18px rgba(169,164,255,.45)}
+.k-now.in{animation:kIn .35s cubic-bezier(.3,1.4,.5,1)}
+@keyframes kIn{from{opacity:0; transform:translateY(8px) scale(.97)}}
+.k-next{font-size:13px; color:#a3abc0; min-height:17px}
+.lyr-line{transition:background .2s, transform .2s}
+.lyr-line.now{transform:scale(1.02); box-shadow:0 0 0 1px rgba(169,164,255,.45) inset, 0 0 16px rgba(169,164,255,.18)}
+.lyr-line.now .at{color:#c7c3ff}
+#lyrEarlier, #lyrLater{border-radius:99px}
+
+/* Save: coloured cards that lift, the Workbook one marked, and a party when a file is saved */
+.save-card{--c:#A9A4FF; position:relative; border-radius:14px; border-color:rgba(255,255,255,.08); background:linear-gradient(160deg, color-mix(in srgb, var(--c) 14%, #1c2131), #161a26 75%);
+  transition:transform .15s, box-shadow .2s, border-color .2s; animation:pagein .4s ease backwards}
+.save-card:nth-child(2){animation-delay:.05s} .save-card:nth-child(3){animation-delay:.1s} .save-card:nth-child(4){animation-delay:.15s}
+.save-card:hover{transform:translateY(-2px); border-color:color-mix(in srgb, var(--c) 50%, transparent); box-shadow:0 10px 26px color-mix(in srgb, var(--c) 22%, rgba(0,0,0,.35))}
+.save-card.workbook{border-color:color-mix(in srgb, var(--c) 55%, transparent); background:linear-gradient(160deg, color-mix(in srgb, var(--c) 22%, #1c2131), #161a26 75%)}
+.save-ico{width:34px; height:34px; border-radius:10px; display:grid; place-items:center; background:color-mix(in srgb, var(--c) 30%, transparent)}
+.save-title .save-ico svg, .save-card.workbook .save-title svg{width:18px; height:18px; color:var(--c)}
+.save-for{margin-left:auto; font-size:11px; font-weight:600; color:#a3abc0; padding:2px 9px; border-radius:99px; background:rgba(255,255,255,.05)}
+.save-best{position:absolute; top:-10px; right:12px; padding:3px 10px; border-radius:99px; font-size:11px; font-weight:750; color:#151826; background:var(--c); box-shadow:0 4px 12px color-mix(in srgb, var(--c) 45%, transparent)}
+.save-card.saved, .save-more.saved{animation:edflash .9s ease-out}
+.save-card.saved::after{content:'Saved ✓'; position:absolute; top:12px; right:12px; padding:3px 10px; border-radius:99px; font-size:11.5px; font-weight:750; color:#0b1a10; background:#5BD16A; animation:savedTag 2.4s ease forwards}
+@keyframes savedTag{0%{opacity:0; transform:scale(.6)}12%{opacity:1; transform:scale(1.1)}20%{transform:scale(1)}80%{opacity:1}100%{opacity:0}}
+#saveWhat{display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+.sw{padding:2px 10px; border-radius:99px; font-size:12px; font-weight:650; color:#dfe3ee; background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.08)}
+.sw.len{color:#fff; background:rgba(169,164,255,.18); border-color:rgba(169,164,255,.4); font-variant-numeric:tabular-nums}
+.sw.sp{color:#ffe7a3; border-color:rgba(245,196,0,.4)} .sw.ed{color:#ffc2d9; border-color:rgba(232,80,138,.4)} .sw.fx{color:#b9eef6; border-color:rgba(26,168,190,.4)}
+.send-kinds input:checked + span{animation:kindOn .3s cubic-bezier(.3,1.6,.5,1)}
+@keyframes kindOn{50%{transform:scale(1.08)}}
+
+/* the sticky Next button, bottom right */
+.next-dock{position:fixed; right:22px; bottom:18px; z-index:29; display:inline-flex; align-items:center; gap:10px; height:42px; padding:0 8px 0 18px; border-radius:99px; cursor:pointer;
+  font:inherit; font-size:13px; color:#dfe3ee; border:1px solid rgba(169,164,255,.4); background:rgba(20,24,36,.92); backdrop-filter:blur(10px);
+  box-shadow:0 12px 30px rgba(0,0,0,.45), 0 0 20px rgba(169,164,255,.12); transition:transform .15s, box-shadow .2s}
+.next-dock b{color:#fff}
+.next-dock .next-arrow{width:28px; height:28px; border-radius:50%; display:grid; place-items:center; background:#A9A4FF; color:#151826; font-size:15px; transition:transform .2s}
+.next-dock:hover{transform:translateY(-2px); box-shadow:0 16px 34px rgba(0,0,0,.5), 0 0 26px rgba(169,164,255,.25)}
+.next-dock:hover .next-arrow{transform:translateX(3px)}
+.next-dock.in{animation:nextIn .4s cubic-bezier(.3,1.4,.5,1) both}
+@keyframes nextIn{from{transform:translateY(30px); opacity:0}}
+main{padding-bottom:70px}
+
+@media (prefers-reduced-motion: reduce){
+  .beat-ball.hit, .beat-ball.hit-one, .tf, .find-out.fresh .vinyl, .find-out.fresh .find-art, .sme-playing .vinyl, .fix-list li, .k-now.in, .save-card, .save-card.saved, .save-card.saved::after, .next-dock.in, .send-kinds input:checked + span{animation:none}
+  .save-card:hover, .next-dock:hover, .lyr-line.now{transform:none}
+}
+.save-card.c1{--c:#E8508A} .save-card.c2{--c:#A9A4FF} .save-card.c3{--c:#1AA8BE} .save-card.c6{--c:#F5C400}
+.save-opt{display:flex; align-items:center; gap:8px; white-space:nowrap} .save-opt select{min-width:0; flex:1}

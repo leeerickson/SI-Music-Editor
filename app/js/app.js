@@ -34,6 +34,7 @@
     lay: null,
   };
   window.SME = S; // for tests
+  let heardOnce = false; // played at least once (the Counts tab guide moves on)
 
   // ---------- audio ----------
   // ---------- Audio Fixer and Mid Verb (js/effects.js) ----------
@@ -114,7 +115,8 @@
     playing = true; nextClick = S.map ? Counts.nearestBeat(S.map, from - 0.001) : 0;
     if (S.map && S.map.beats[nextClick] < from - 0.001) nextClick++;
     clickTimer = setInterval(scheduleClicks, 25); scheduleClicks(); smT = from; smAt = performance.now(); barRun();
-    $('playIcon').innerHTML = '<use href="#i-pause"/>'; $('btnPlay').classList.add('playing');
+    $('playIcon').innerHTML = '<use href="#i-pause"/>'; $('btnPlay').classList.add('playing'); document.documentElement.classList.add('sme-playing');
+    if (!heardOnce) { heardOnce = true; if (S.map) tabGuides(); }
     loop();
   }
   function stop(keep) {
@@ -123,7 +125,7 @@
     if (stretchOn && stretch) { stretch.schedule({ active: false }); stretchOn = false; }
     if (src) { try { src.onended = null; src.stop(); } catch (_) {} src.disconnect(); src = null; }
     playing = false; clearInterval(clickTimer);
-    if (!keep) { $('playIcon').innerHTML = '<use href="#i-play"/>'; $('btnPlay').classList.remove('playing'); }
+    if (!keep) { $('playIcon').innerHTML = '<use href="#i-play"/>'; $('btnPlay').classList.remove('playing'); document.documentElement.classList.remove('sme-playing'); }
   }
   function seek(t) { t = Math.max(0, Math.min(S.song ? S.song.duration : 0, t)); if (playing) play(t); else { playFrom = t; draw(); } }
   function scheduleClicks() {
@@ -474,10 +476,11 @@
     $('chipMeter').textContent = S.map.meter === 3 ? '3/4, counts of 6' : '4/4, counts of 8';
     $('chipKey').textContent = S.keys && S.keys.song >= 0 ? Keys.keyName(S.keys.song) : 'Key unclear';
     const steady = t.drift < 2.5;
-    $('tempoInfo').innerHTML = `<b>${t.bpm.toFixed(1)} BPM</b>, ${steady ? 'steady' : `the tempo moves about ${t.drift.toFixed(0)}% (a live band, or a song that builds)`}. ${S.map.beats.length} beats, ${countPhrases()} ${S.lay.P === 6 ? 'six' : 'eight'}-counts.`
+    $('tempoInfo').innerHTML = `<div class="bpm-big"><b>${(t.bpm * rate()).toFixed(1)}</b><span>BPM${Math.abs(rate() - 1) > 0.001 ? ` at ${Math.round(rate() * 100)}%` : ''}</span></div>`
+      + `<div class="tempo-facts"><span class="tf ${steady ? 'ok' : 'moves'}">${steady ? 'Steady beat' : `The tempo moves about ${t.drift.toFixed(0)}%`}</span><span class="tf">${S.map.beats.length} beats</span><span class="tf">${countPhrases()} ${S.lay.P === 6 ? 'six' : 'eight'}-counts</span>${steady ? '' : '<span class="tf-note">a live band, or a song that builds</span>'}</div>`
       + (S.map.meter !== 3 && t.bpm > 175 ? ` <span class="join-warn"><b>That's very fast to count in 8s.</b> If you count it at half that speed, press Half time.</span>`
         : t.bpm < 65 ? ` <span class="join-warn"><b>That's very slow to count in 8s.</b> If you count it twice as fast, press Double time.</span>` : '');
-    $('fxOne').disabled = $('fxRestart').disabled = S.pick < 0;
+    for (const id of ['fxOne', 'fxRestart']) { const b = $(id), was = b.disabled; b.disabled = S.pick < 0; if (was && !b.disabled) { b.classList.remove('wake'); void b.offsetWidth; b.classList.add('wake'); } }
     $('btnUndo').disabled = !S.undo.length; $('btnRedo').disabled = !S.redo.length;
     $('btnUndo').title = S.undo.length ? `Undo ${S.undo[S.undo.length - 1].label} (Ctrl Z)` : 'Undo (Ctrl Z)';
     $('btnRedo').title = S.redo.length ? `Redo ${S.redo[S.redo.length - 1].label} (Ctrl Y)` : 'Redo (Ctrl Y)';
@@ -594,7 +597,21 @@
       $('dockWhat').innerHTML = `<b>${esc(phraseName(a))}</b>${phraseName(b) !== phraseName(a) ? ` to <b>${esc(phraseName(b))}</b>` : ''} <span>${n} counts · ${(t1 - t0).toFixed(1)} s</span>`;
     }
     if (show !== !dock.hidden) { dock.hidden = !show; if (show) { dock.classList.remove('in'); void dock.offsetWidth; dock.classList.add('in'); } }
+    tabGuides();
   }
+  /** The 1-2-3 guides on the Counts and Song tabs, and the sticky "Next" button that walks through the tabs. */
+  const TAB_NAMES = { counts: 'Counts', song: 'Song and lyrics', edit: 'Edit', sound: 'Sound', save: 'Save' };
+  function lightSteps(id, step) { document.querySelectorAll(`#${id} li`).forEach(li => { const n = +li.dataset.s; li.className = n < step ? 'done' : n === step ? 'now' : ''; }); }
+  function tabGuides() {
+    lightSteps('countSteps', S.pick >= 0 ? 3 : heardOnce ? 2 : 1);
+    const L = S.lyrics, timed = !!(L && L.lines && L.lines.length);
+    lightSteps('songSteps', !S.found ? 1 : !timed ? 2 : 3);
+    const nd = $('nextDock'), next = TABS[TABS.indexOf(S.tab) + 1];
+    const show = !!(S.map && next && !$('editor').hidden && $('busy').hidden && $('selDock').hidden);
+    if (show) $('nextWhat').innerHTML = `Next: <b>${TAB_NAMES[next]}</b>`;
+    if (show !== !nd.hidden) { nd.hidden = !show; if (show) { nd.classList.remove('in'); void nd.offsetWidth; nd.classList.add('in'); } }
+  }
+  $('nextDock').onclick = () => { const next = TABS[TABS.indexOf(S.tab) + 1]; if (next) { showTab(next); const pg = document.querySelector(`.tab-page[data-tab="${next}"]`); if (pg) pg.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } };
   if ('IntersectionObserver' in window) new IntersectionObserver(es => { toolsInView = es.some(e => e.isIntersecting); if (S.map) editGuide(); }, { threshold: 0.6 }).observe($('toolGrid'));
   $('selDock').addEventListener('click', e => { const b = e.target.closest('[data-for]'); if (b) { lastTool = b; $(b.dataset.for).click(); } });
   $('dockClose').onclick = () => { S.sel = null; S.mode = null; refresh(); };
@@ -786,17 +803,21 @@
     else { const m = v.split(/\s+[-–—]\s+/); findLinks(m.length > 1 ? { artist: m[0], title: m.slice(1).join(' - ') } : { title: v, artist: '' }); }
   }
   function showFound() {
+    tabGuides();
     const out = $('findOut'), f = S.found;
     if (!f) { out.hidden = true; out.innerHTML = ''; return; }
     const link = l => `<button class="btn small" data-url="${esc(l.url)}" title="${esc(l.url)}">${l.search ? 'Search ' : ''}${esc(l.name)}</button>`;
     const buy = f.links.filter(l => l.kind === 'buy'), listen = f.links.filter(l => l.kind === 'stream');
-    out.innerHTML = `${f.art ? `<img class="find-art" src="${esc(f.art)}" alt="">` : '<div class="find-art"></div>'}<div>
+    const key = (f.artist || '') + '|' + (f.title || ''), fresh = key !== showFound.key; showFound.key = key;
+    out.classList.toggle('fresh', fresh);
+    out.innerHTML = `<div class="find-disc"><i class="vinyl"></i>${f.art ? `<img class="find-art" src="${esc(f.art)}" alt="">` : '<div class="find-art"></div>'}</div><div>
       <div class="find-title">${esc(f.title || 'Unknown song')}${f.explicit ? '<span class="tag-x" title="The store marks this version as explicit">EXPLICIT</span>' : ''}</div>
       <div class="find-meta">${esc(f.artist)}${f.price ? ` · ${esc(f.price)} on iTunes` : ''}</div>
       <div class="find-links">${buy.length ? '<span class="grp">Buy</span>' + buy.map(link).join('') : ''}${listen.length ? '<span class="grp">Listen</span>' + listen.map(link).join('') : ''}</div>
       ${f.matches && f.matches.length > 1 ? `<div class="find-alt">Not this one? ${f.matches.slice(1).map((m, i) => `<button class="linkbtn" data-alt="${i + 1}">${esc(m.artist)} – ${esc(m.title)}</button>`).join('')}</div>` : ''}
     </div>`;
     out.hidden = false;
+    if (fresh && S.tab === 'song') setTimeout(() => burst(out.querySelector('.find-disc')), 250);
     out.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.url) api.openLink(b.dataset.url);
@@ -893,6 +914,7 @@
   }
   let lyrNow = -1;
   function showLyrics() {
+    tabGuides();
     const L = S.lyrics, panel = $('lyrPanel');
     panel.hidden = !S.song; if (!S.song) return;
     txOffer();
@@ -951,7 +973,7 @@
     const src = S.song.src, cap = t => t[0].toUpperCase() + t.slice(1);
     $('fixPanel').hidden = false;
     $('fixFile').textContent = `${fmt(src.duration, 0)} · ${(src.sampleRate / 1000).toFixed(src.sampleRate % 1000 ? 1 : 0)} kHz · ${src.numberOfChannels === 1 ? 'mono' : 'stereo'}`;
-    $('fixList').innerHTML = fx.notes.map(n => `<li class="${/clipped spot|may sound thin/.test(n) ? 'warn' : /already at/.test(n) ? 'same' : ''}">${esc(cap(n))}</li>`).join('');
+    $('fixList').innerHTML = fx.notes.map((n, k) => `<li style="--i:${k}" class="${/clipped spot|may sound thin/.test(n) ? 'warn' : /already at/.test(n) ? 'same' : ''}">${esc(cap(n))}</li>`).join('');
   }
   $('chipFixed').onclick = () => { showTab('song'); $('fixPanel').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
   function learnChip(text) { const c = $('chipLearn'); c.hidden = !text; c.textContent = text || ''; }
@@ -1065,6 +1087,15 @@
     if (i === lyrNow) return; lyrNow = i;
     document.querySelectorAll('.lyr-line.now').forEach(b => b.classList.remove('now'));
     const b = i >= 0 && document.querySelector(`.lyr-line[data-i="${i}"]`); if (b) b.classList.add('now');
+    // karaoke: the line being sung, big, with the next one under it; the list keeps the line in sight (only the list scrolls)
+    const P = S.lyrPlaced, cur = i >= 0 ? P[i] : null, nx = P.slice(i + 1).find(p => p.text);
+    const k = $('karaoke'), kn = $('kNow');
+    k.hidden = !(cur && cur.text && playing);
+    if (!k.hidden) {
+      kn.textContent = cur.text; kn.classList.remove('in'); void kn.offsetWidth; kn.classList.add('in');
+      $('kNext').textContent = nx ? 'Next: ' + nx.text : '';
+    }
+    if (b) { const list = $('lyrList'), top = b.offsetTop - list.offsetTop; if (top < list.scrollTop || top > list.scrollTop + list.clientHeight - b.offsetHeight) list.scrollTo({ top: Math.max(0, top - list.clientHeight / 3), behavior: 'smooth' }); }
   }
   $('lyrList').onclick = e => { const b = e.target.closest('.lyr-line'); if (b) { const p = S.lyrPlaced[+b.dataset.i]; play(Math.max(0, p.t - 0.3)); } };
   const nudge = dir => e => { if (!S.lyrics) return; S.lyrics.shift = Math.round(((S.lyrics.shift || 0) + dir * (e.shiftKey ? 1 : 0.1)) * 10) / 10; save(); placeLyrics(); showLyrics(); draw(); };
@@ -1394,6 +1425,7 @@
     if (name === 'save') showSaveWhat();
     if (name === 'sound') fxScope();
   }
+  document.querySelector('.savep').addEventListener('click', e => { const b = e.target.closest('button'); if (b) lastSaveBtn = b; }, true);
   $('tabs').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab); };
   // the studio step bar (shared kit): Music, Dance, Practise, Show
   if (window.SIMotion && $('studioSteps')) {
@@ -1407,7 +1439,15 @@
   }
 
   // ---------- saving ----------
-  const saveNote = html => { $('saveInfo').innerHTML = html; };
+  let lastSaveBtn = null;
+  const saveNote = html => {
+    $('saveInfo').innerHTML = html;
+    // a saved file gets a little party: sparkle from the button that saved it, and its card flashes
+    if (/^(Saved|Sent)/.test(html) && lastSaveBtn && S.tab === 'save') {
+      burst(lastSaveBtn); const c = lastSaveBtn.closest('.save-card, .save-more');
+      if (c) { c.classList.remove('saved'); void c.offsetWidth; c.classList.add('saved'); }
+    }
+  };
   const baseName = () => S.song.name.replace(/\.[^.]+$/, '');
   const sizeText = n => n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`;
   /** The finished song: the edit, at the chosen speed, through the effects that are on. */
@@ -1432,7 +1472,8 @@
     const r = rate(), fx = [];
     const pname = (sel, on, label) => { if (!on) return; const o = $(sel).selectedOptions[0]; fx.push(label + (o && o.value && o.value !== 'fresh' && o.value !== '' ? ` (${o.textContent})` : '')); };
     pname('fxPreset', S.fx.fixer.on, 'Audio Fixer'); pname('fxVerbPreset', S.fx.verb.on, 'Mid Verb');
-    $('saveWhat').textContent = `The finished song: ${fmt(S.song.duration / r, 0)}${Edit.isWhole(S.edit, S.song.src.duration) ? '' : ', edited'}${Math.abs(r - 1) > 0.001 ? `, at ${Math.round(r * 100)}% speed` : ''}${fx.length ? `, with ${fx.join(' and ')}` : ', no effects'}.`;
+    const pill = (t, c = '') => `<span class="sw ${c}">${esc(t)}</span>`;
+    $('saveWhat').innerHTML = `The finished song: ${pill(fmt(S.song.duration / r, 0), 'len')}${Edit.isWhole(S.edit, S.song.src.duration) ? '' : pill('edited', 'ed')}${Math.abs(r - 1) > 0.001 ? pill(`${Math.round(r * 100)}% speed`, 'sp') : ''}${fx.length ? fx.map(x => pill(x, 'fx')).join('') : pill('no effects')}`;
   }
   const guard = fn => async () => { if (!S.song || saving) return; saving = true; try { await fn(); } catch (e) { alertNote(`Not saved: ${e.message}`); saveNote(''); } finally { saving = false; } };
   let saving = false, mp3Mod = null, appVersion = '';
@@ -1579,6 +1620,13 @@
     const cnt = before ? '' : String(S.lay.count[i]);
     if ($('nowCount').textContent !== cnt) { $('nowCount').textContent = cnt; if (playing && cnt) { const el = $('nowCount'); el.classList.remove('pop', 'pop-one'); void el.offsetWidth; el.classList.add(cnt === '1' ? 'pop-one' : 'pop'); } }
     $('nowCount').style.color = !before && S.lay.count[i] === 1 ? TAPES[(((S.lay.phrase[i] % 6) + 6) % 6)] : '';
+    // the bouncing count ball on the Counts tab
+    const bn = $('beatBallN');
+    if (cnt && bn.textContent !== cnt) {
+      bn.textContent = cnt; const ball = $('beatBall');
+      ball.style.setProperty('--bc', TAPES[(((S.lay.phrase[i] % 6) + 6) % 6)]);
+      if (playing) { ball.classList.remove('hit', 'hit-one'); void ball.offsetWidth; ball.classList.add(cnt === '1' ? 'hit-one' : 'hit'); }
+    }
   }
 
   function drawLane() {

@@ -180,6 +180,23 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.evaluate(s => { window.SME.sel = s; window.SME.refresh(); }, sel);
     await tab(w, 'edit'); await w.evaluate(() => { document.scrollingElement.scrollTo(0, 0); document.querySelector('main').scrollTo(0, 0); });
   });
+  await t('Counts tab: a 1-2-3 guide, the big tempo with a count ball, tool tiles; the sticky Next button walks through the tabs', async () => {
+    const sel = await w.evaluate(() => window.SME.sel);
+    await w.evaluate(() => { window.SME.sel = null; window.SME.refresh(); });
+    await tab(w, 'counts');
+    assert.strictEqual(await w.locator('#countSteps li.now').count(), 1, 'one step lit');
+    assert(/BPM/.test(await w.locator('#tempoInfo .bpm-big').innerText()));
+    assert.strictEqual(await w.locator('#countTools .tool').count(), 6);
+    await w.locator('#nextDock').waitFor({ state: 'visible' });
+    assert(/Song and lyrics/.test(await w.locator('#nextDock').innerText()));
+    await w.waitForTimeout(500); await shot(w, '02b-counts-tab');
+    await w.click('#nextDock');
+    assert.strictEqual(await w.evaluate(() => window.SME.tab), 'song');
+    assert(/Edit/.test(await w.locator('#nextDock').innerText()), 'then on to Edit');
+    await tab(w, 'save'); assert.strictEqual(await w.locator('#nextDock').isHidden(), true, 'no Next on the last tab');
+    await w.evaluate(s => { window.SME.sel = s; window.SME.refresh(); }, sel);
+    await tab(w, 'edit'); await w.evaluate(() => { document.scrollingElement.scrollTo(0, 0); document.querySelector('main').scrollTo(0, 0); });
+  });
   await t('Delete cuts the eight: one join, the counts and the beat carry on evenly; undo puts it back', async () => {
     await w.keyboard.press('Delete');
     const st = await state(), per = 60 / 124;
@@ -379,7 +396,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await lit();
     // a busy test machine can leave the audio clock stalled at the first play: click once more
     if (await w.locator('.lyr-line.now').count() !== 1) { await w.locator('.lyr-line').first().click(); await lit(); }
-    assert(await w.locator('.lyr-line.now').count() === 1, 'the playing line is lit: ' + JSON.stringify(await w.evaluate(() => ({ now: window.SME.now(), lines: window.SME.lyrPlaced.slice(0, 3).map(p => p.t), playing: window.SME.isPlaying(), audio: window.SME.audioState(), undo: window.SME.undo.map(u => u.label).slice(-4), mode: window.SME.mode, word: window.SME.word, log: (window.SME_PLAYLOG || []).slice(-6) })))); await w.evaluate(() => window.SME.stop());
+    assert(await w.locator('.lyr-line.now').count() === 1, 'the playing line is lit: ' + JSON.stringify(await w.evaluate(() => ({ now: window.SME.now(), lines: window.SME.lyrPlaced.slice(0, 3).map(p => p.t), playing: window.SME.isPlaying(), audio: window.SME.audioState(), undo: window.SME.undo.map(u => u.label).slice(-4), mode: window.SME.mode, word: window.SME.word, log: (window.SME_PLAYLOG || []).slice(-6) })))); assert(await w.locator('#karaoke').isVisible() && (await w.locator('#kNow').innerText()).length > 0, 'karaoke shows the sung line'); await shot(w, '15b-karaoke'); await w.evaluate(() => window.SME.stop());
     await w.evaluate(() => { const S = window.SME; S.view.zoom = 3; S.view.start = 0; S.refresh(); document.querySelector('main').scrollTo(0, 0); });
     // the lyrics lane: every line as a bar along the bottom of the counts, in the edited song's time
     const sp = await w.evaluate(() => window.SME.lyrSpans.map(p => [p.t, p.end, p.text]));
