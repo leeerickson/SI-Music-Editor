@@ -6,6 +6,7 @@
  *  - Saving writes the file into the app's Documents folder (on an iPhone: the Files app, "On My iPhone") and opens
  *    the phone's share sheet, so the teacher can keep it in Drive or Files, mail it, or open it in another app.
  *    In a web page, the file is downloaded instead.
+ *  - A .dance file is saved in SI Dance Files, the one folder every SI app saves .dance files in and looks in first.
  *  - Finding the song online goes through the phone (Capacitor's HTTP), because the stores don't answer web pages.
  *  - The "Large" transcriber (Whisper) is too big for a phone: it says so, and lyrics come from LRCLIB only.
  */
@@ -116,11 +117,15 @@ const MIME = { mp3: 'audio/mpeg', wav: 'audio/wav', txt: 'text/plain', simusic: 
 const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
 const written = new Map();   // path we hand back -> { uri, name, bytes }
 /** Writes bytes into Documents/SI Music Editor/<sub>/<name> (cache if that fails). Returns the path for the editor. */
-async function writeOut(sub, name, u8) {
+async function writeOut(sub, name, u8, dirs = [Directory.Documents, Directory.Cache]) {
   name = cleanName(name);
   if (!native) { const p = `${OUT}/${sub ? sub + '/' : ''}${name}`; written.set(p, { name, bytes: u8 }); return p; }
-  const rel = [OUT, ...(sub ? sub.split('/').map(cleanName) : []), name].join('/');
-  for (const directory of [Directory.Documents, Directory.Cache]) {
+  return writeRel([OUT, ...(sub ? sub.split('/').map(cleanName) : []), name].join('/'), u8, dirs);
+}
+/** Writes bytes at this path, in the first of these folders that takes it. */
+async function writeRel(rel, u8, dirs) {
+  const name = rel.split('/').pop();
+  for (const directory of dirs) {
     try {
       // big files go over in pieces, so a 60 MB WAV never sits in memory as one huge string
       const CH = 3 * 1024 * 1024;
@@ -129,8 +134,41 @@ async function writeOut(sub, name, u8) {
       const { uri } = await Filesystem.getUri({ path: rel, directory });
       written.set(rel, { uri, name, bytes: null });
       return rel;
-    } catch (e) { if (directory === Directory.Cache) throw e; }
+    } catch (e) { if (directory === dirs[dirs.length - 1]) throw e; }
   }
+}
+
+// ---------- SI Dance Files: the one folder where every SI app saves .dance files (DANCE-FORMAT.md) ----------
+const DANCE_DIR = 'SI Dance Files';
+const danceWhere = platform === 'ios' ? `Files › On My iPhone › Music Editor › ${DANCE_DIR}` : `Documents › ${DANCE_DIR}`;
+let danceNotNow = false;   // "Not now" on Android: don't ask again until the app starts again
+/** Saves a .dance in SI Dance Files and returns the path to hand to the share sheet, or null (then it goes where
+ *  the other files go). Android: Documents › SI Dance Files, through the SIDanceFolder plugin; the phone asks once.
+ *  iPhone: SI Dance Files in this app's folder in the Files app (iPhone apps can't share one folder without a paid
+ *  Apple developer account). */
+async function keepDance(name, u8) {
+  name = cleanName(name);
+  if (!native) return null;
+  if (platform === 'ios') return writeRel(`${DANCE_DIR}/${name}`, u8, [Directory.Documents]);
+  const A = window.SIFiles && window.SIFiles.android();
+  if (!A || danceNotNow) return null;
+  const st = await A.status();
+  if (!st || !st.allowed) {
+    const ask = window.smePhoneUI && window.smePhoneUI.askSheet;
+    const go = !ask || await ask(`<b>Keep your .dance files in SI Dance Files?</b><p class="muted">Every SI app saves its .dance files in your phone's Documents › SI Dance Files and looks there first, so the Choreography Workbook finds this one straight away. The phone asks once: tap <b>Use this folder</b>, then <b>Allow</b>.</p>`,
+      [{ label: 'Not now', fn: () => false }, { label: 'Use SI Dance Files', primary: true, fn: () => true }]);
+    if (!go) { danceNotNow = true; return null; }
+  }
+  if (!await A.save(name, new Blob([u8], { type: 'application/zip' }))) { danceNotNow = true; return null; }
+  // the share sheet takes a copy from the app's own cache (the folder's copy is the one that stays)
+  const p = await writeRel(`${DANCE_DIR}/${name}`, u8, [Directory.Cache]);
+  return p;
+}
+/** A .dance goes into SI Dance Files; if that can't be done, where the other files go. */
+async function writeDance(sub, name, u8) {
+  try { const p = await keepDance(name, u8); if (p) return { path: p, kept: true }; }
+  catch (e) { console.warn('SI Dance Files:', e); }
+  return { path: await writeOut(sub, name, u8), kept: false };
 }
 /** The share sheet with these files (a web page downloads them instead). */
 async function share(paths, opts = {}) {
@@ -149,7 +187,7 @@ async function share(paths, opts = {}) {
   return true;
 }
 async function saveAndShare(name, u8, title) {
-  const p = await writeOut('', name, u8);
+  const p = /\.dance$/i.test(name) ? (await writeDance('', name, u8)).path : await writeOut('', name, u8);
   await share([p], { title });
   return p;
 }
@@ -197,7 +235,7 @@ async function updateCheck() {
 
 // ---------- window.sme ----------
 window.sme = {
-  phone: { platform, native, pick, share, files, written, openUrl },
+  phone: { platform, native, pick, share, files, written, openUrl, danceWhere },
   pickSong: () => pick(SONG_ACCEPT),
   async readSong(file) {
     const f = files.get(file); if (!f) throw new Error(`${baseName(file)} isn't open any more: pick it again.`);
@@ -216,12 +254,18 @@ window.sme = {
   async saveFile(kind, name, payload) {
     const u8 = kind === 'mp3' ? new Uint8Array(payload.bytes) : kind === 'project' ? bytesOf({ kind, data: payload.data }) : bytesOf({ kind: 'dance', data: payload.data, audio: payload.audio });
     const p = await saveAndShare(baseName(name), u8, kind === 'dance' ? '.dance file' : kind === 'project' ? 'Project' : 'Song (MP3)');
-    return { path: p, size: u8.length };
+    return { path: p, size: u8.length, ...(native && p.startsWith(DANCE_DIR + '/') ? { where: danceWhere } : {}) };
   },
   async outWrite(sub, list) {
-    const out = [];
-    for (const f of list) { const u8 = bytesOf(f), p = await writeOut(sub, f.name, u8); out.push({ path: p, size: u8.length }); }
-    return { dir: `${platform === 'ios' ? 'Files › On My iPhone › Music Editor' : 'Documents'} › ${OUT}${sub ? ' › ' + sub.replace(/\//g, ' › ') : ''}`, files: out };
+    const out = []; let danceKept = 0;
+    for (const f of list) {
+      const u8 = bytesOf(f);
+      if (f.kind === 'dance') { const r = await writeDance(sub, f.name, u8); danceKept += r.kept; out.push({ path: r.path, size: u8.length }); }
+      else out.push({ path: await writeOut(sub, f.name, u8), size: u8.length });
+    }
+    const dir = danceKept && danceKept === list.length ? danceWhere
+      : `${platform === 'ios' ? 'Files › On My iPhone › Music Editor' : 'Documents'} › ${OUT}${sub ? ' › ' + sub.replace(/\//g, ' › ') : ''}${danceKept ? ` (the .dance in ${danceWhere})` : ''}`;
+    return { dir, files: out };
   },
   // "Open in the Choreography Workbook": the share sheet, where the Workbook Player (or any app) can take it
   async outOpen(file) { try { await share([file], { title: baseName(file), dialogTitle: 'Open with' }); return ''; } catch (e) { return e.message || 'Could not share it.'; } },

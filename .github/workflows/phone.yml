@@ -55,6 +55,8 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           node test/phone-test.js shots
+      - name: Test the SI Dance Files folder (a stand-in for the phone's side)
+        run: node test/folder-test.js
       - name: Build the APK
         env:
           BUILD_NUMBER: ${{ github.run_number }}

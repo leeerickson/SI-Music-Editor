@@ -29,7 +29,7 @@ const common = { bundle: true, platform: 'browser', format: 'iife', target: ['ch
 fs.mkdirSync(W('phone'), { recursive: true });
 esbuild.buildSync({ ...common, entryPoints: [M('src', 'sme-phone.js')], outfile: W('phone', 'sme-phone.js') });
 esbuild.buildSync({ ...common, entryPoints: [M('src', 'analyse-worker.js')], outfile: W('phone', 'analyse-worker.js') });
-for (const f of ['phone.css', 'phone-ui.js']) fs.copyFileSync(M('src', f), W('phone', f));
+for (const f of ['phone.css', 'phone-ui.js', 'si-files.js']) fs.copyFileSync(M('src', f), W('phone', f));
 
 fs.writeFileSync(W('build-info.json'), JSON.stringify({ version: pkg.version, build: +process.env.BUILD_NUMBER || 0, commit: (process.env.GITHUB_SHA || '').slice(0, 7), platform: process.env.SME_PLATFORM || '' }));
 
@@ -39,7 +39,7 @@ swap('<meta name="viewport" content="width=device-width, initial-scale=1">', '<m
 // the phone's web requests (GitHub for updates, the song lookups in a web page) and Capacitor's own address
 html = html.replace(/connect-src ([^;"]*)/, (m, v) => `connect-src ${v} https: capacitor: http://localhost https://localhost`);
 swap('<link rel="stylesheet" href="si-studio.css">', '<link rel="stylesheet" href="si-studio.css">\n<link rel="stylesheet" href="phone/phone.css">');
-swap('<script src="vendor/signalsmith/SignalsmithStretch.js"></script>', '<script src="phone/sme-phone.js"></script>\n<script src="vendor/signalsmith/SignalsmithStretch.js"></script>');
+swap('<script src="vendor/signalsmith/SignalsmithStretch.js"></script>', '<script src="phone/sme-phone.js"></script>\n<script src="phone/si-files.js"></script>\n<script src="vendor/signalsmith/SignalsmithStretch.js"></script>');
 swap('<script src="js/app.js"></script>', '<script src="js/app.js"></script>\n<script src="phone/phone-ui.js"></script>');
 fs.writeFileSync(W('index.html'), html);
 const size = d => fs.readdirSync(d, { withFileTypes: true }).reduce((a, e) => a + (e.isDirectory() ? size(path.join(d, e.name)) : fs.statSync(path.join(d, e.name)).size), 0);

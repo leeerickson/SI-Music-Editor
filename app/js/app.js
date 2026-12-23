@@ -1532,7 +1532,7 @@
     const df = await danceFile(f, kind), data = df.data;
     saveNote('Writing the .dance file…');
     const r = await api.saveFile('dance', df.name, { data, audio: df.audio });
-    saveNote(r ? `Saved <b>${esc(r.path.split(/[\\/]/).pop())}</b> (${sizeText(r.size)}): ${data.project.bpm} BPM, ${data.si.eights.length} eights, ${data.project.sections.length} sections${data.si.lyrics.length ? `, ${data.si.lyrics.length} lyric lines` : ''}.` : '');
+    saveNote(r ? `Saved <b>${esc(r.path.split(/[\\/]/).pop())}</b>${r.where ? ` in ${esc(r.where)}` : ''} (${sizeText(r.size)}): ${data.project.bpm} BPM, ${data.si.eights.length} eights, ${data.project.sections.length} sections${data.si.lyrics.length ? `, ${data.si.lyrics.length} lyric lines` : ''}.` : '');
   });
   /** The project: where the song is and everything done to it. The music file is never changed. */
   const projectData = () => ({ app: 'si-music-editor', kind: 'project', format: 1, saved: new Date().toISOString(), version: appVersion,
