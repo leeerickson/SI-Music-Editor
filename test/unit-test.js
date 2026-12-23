@@ -585,6 +585,27 @@ const refDir = path.join(R, 'test', 'ref');
     const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'main.js'), 'utf8');
     assert(!/pkg\.build\b/.test(src));
   });
+  await t('every file main.js and preload.js require is packed into the installer', () => {
+    const fs = require('fs'), path = require('path'), root = path.join(__dirname, '..');
+    const files = require(path.join(root, 'package.json')).build.files;
+    for (const f of ['main.js', 'preload.js']) for (const m of fs.readFileSync(path.join(root, f), 'utf8').matchAll(/require\('\.\/([^']+)'\)/g))
+      assert(files.includes(/\.\w+$/.test(m[1]) ? m[1] : m[1] + '.js'), m[1] + ' is not in build.files');
+  });
+  await t('SI Dance Files: the shared .dance folder (SI_DANCE_DIR in tests), listed newest first, one level down', () => {
+    const fs = require('fs'), os = require('os'), path = require('path'), SD = require('../si-dance-folder.js');
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sidance-')), was = process.env.SI_DANCE_DIR;
+    try {
+      process.env.SI_DANCE_DIR = path.join(d, 'SI Dance Files');
+      assert.strictEqual(SD.dir({ getPath: () => '/nowhere' }), process.env.SI_DANCE_DIR); assert(fs.existsSync(process.env.SI_DANCE_DIR));
+      delete process.env.SI_DANCE_DIR;
+      assert.strictEqual(SD.dir({ getPath: k => (assert.strictEqual(k, 'documents'), d) }), path.join(d, 'SI Dance Files'));
+      const dir = path.join(d, 'SI Dance Files'); fs.mkdirSync(path.join(dir, 'Tuesday'));
+      fs.writeFileSync(path.join(dir, 'a.dance'), 'x'); fs.writeFileSync(path.join(dir, 'Tuesday', 'b.dance'), 'y'); fs.writeFileSync(path.join(dir, 'c.mp3'), 'z');
+      fs.utimesSync(path.join(dir, 'a.dance'), 1000, 1000);
+      const l = SD.list(dir); assert.deepStrictEqual(l.map(x => [x.name, x.folder]), [['b', 'Tuesday'], ['a', '']]);
+      assert(SD.inside(dir, path.join(dir, 'Tuesday', 'b.dance')) && !SD.inside(dir, path.join(d, 'x.dance')) && !SD.inside(dir, path.join(dir, 'c.mp3')));
+    } finally { if (was === undefined) delete process.env.SI_DANCE_DIR; else process.env.SI_DANCE_DIR = was; fs.rmSync(d, { recursive: true, force: true }); }
+  });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

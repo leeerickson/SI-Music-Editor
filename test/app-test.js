@@ -13,7 +13,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
   const shots = process.env.SME_SHOTS; if (shots) fs.mkdirSync(shots, { recursive: true });
   const tab = async (w, name) => { await w.click(`#tabs button[data-tab=${name}]`); assert(!(await w.locator(`.tab-page[data-tab=${name}]`).isHidden()), name + ' tab shows'); };
   const shot = async (w, name) => { if (shots) await w.screenshot({ path: path.join(shots, name + '.png') }); };
-  const launch = () => electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1', SME_FAKE_NET: path.join(__dirname, 'fake-net.js'), SME_ACOUSTID_CLIENT: 'test-client', SME_NO_SPLASH: '1', SME_NO_AUTO_UPDATE: '1', SME_NO_AUTO_MODEL: '1', SME_FAKE_WHISPER: path.join(__dirname, 'whisper-fake-worker.mjs'), SME_OUT_DIR: path.join(userData, 'out') } });
+  const launch = () => electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1', SME_FAKE_NET: path.join(__dirname, 'fake-net.js'), SME_ACOUSTID_CLIENT: 'test-client', SME_NO_SPLASH: '1', SME_NO_AUTO_UPDATE: '1', SME_NO_AUTO_MODEL: '1', SME_FAKE_WHISPER: path.join(__dirname, 'whisper-fake-worker.mjs'), SME_OUT_DIR: path.join(userData, 'out'), SI_DANCE_DIR: path.join(userData, 'SI Dance Files') } });
   await t('start-up splash shows, then hands over to the editor', async () => {
     const a = await electron.launch({ args: [R, `--user-data-dir=${userData}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1', SME_NO_AUTO_MODEL: '1', SME_NO_AUTO_UPDATE: '1' } });
     await a.firstWindow();
@@ -526,7 +526,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     const Zip = require(path.join(R, 'zipfile.js'));
     const saveAs = async (file, fn) => {
       const out = path.join(userData, file);
-      await app.evaluate(({ dialog }, out) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: out }); }, out);
+      await app.evaluate(({ dialog }, out) => { dialog.showSaveDialog = async (_w, o) => { global.smeSaveOpts = o; return { canceled: false, filePath: out }; }; }, out);
       await w.evaluate(fn);
       for (let i = 0; i < 300 && !fs.existsSync(out); i++) await w.waitForTimeout(100);
       await w.waitForTimeout(300);
@@ -541,6 +541,9 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     assert(/LAME3\.100/.test(mp3.toString('latin1', at, at + 400)) && /Info/.test(mp3.toString('latin1', at, at + 200)), 'LAME Info tag (gapless)');
     const kbps = mp3.length * 8 / (info.dur / info.speed) / 1000; assert(kbps > 300 && kbps < 340, 'size fits 320 kbps: ' + kbps);
     const dance = Zip.unzip(await saveAs('song.dance', () => window.SME.saveDance()));
+    const danceOpts = await app.evaluate(() => global.smeSaveOpts);
+    assert.strictEqual(path.dirname(danceOpts.defaultPath), path.join(userData, 'SI Dance Files'), 'the .dance save starts in SI Dance Files: ' + danceOpts.defaultPath);
+    assert(/\.dance$/.test(danceOpts.defaultPath));
     assert(dance['project.json'] && dance['media/audio.wav'], Object.keys(dance).join());
     const pj = JSON.parse(dance['project.json'].toString('utf8'));
     assert.strictEqual(pj.app, 'choreo-workbook'); assert.strictEqual(pj.format, 1); assert.strictEqual(pj.project.phrase, 8);
@@ -590,6 +593,7 @@ async function t(name, fn) { try { await fn(); pass++; console.log('ok  ', name)
     await w.waitForFunction(() => /Sent to the Choreography Workbook/.test(document.getElementById('saveInfo').textContent), null, { timeout: 60000 });
     const opened = (await app.evaluate(() => global.smeOpened || [])).filter(u => u.startsWith('file:'));
     assert(opened.length && /\.dance$/.test(opened[0]) && fs.existsSync(opened[0].slice(5)), JSON.stringify(opened));
+    assert.strictEqual(path.dirname(opened[0].slice(5)), path.join(userData, 'SI Dance Files'), 'sent to the Workbook from SI Dance Files');
     assert.strictEqual(fs.readFileSync(opened[0].slice(5)).readUInt32LE(0), 0x04034b50, 'a zip');
     await w.fill('#sendTo', 'not an address'); await w.click('#sendGo');
     assert(/doesn't look right/.test(await w.locator('#sendInfo').innerText()));

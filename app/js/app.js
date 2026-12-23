@@ -1543,7 +1543,7 @@
     showTab('save');
     const f = await renderFinal(), df = await danceFile(f, $('danceAudio').value === 'mp3' ? 'mp3' : 'wav');
     saveNote('Writing the .dance file for the Choreography Workbook…');
-    const w = await api.outWrite('', [df]), file = w.files[0].path;
+    const w = await api.danceWrite(df), file = w.files[0].path;
     const err = await api.outOpen(file);
     S.lastSent = file;
     saveNote(err ? `<b>Saved, but it didn't open:</b> is the Choreography Workbook installed? The file is <b>${esc(file)}</b>. <button class="btn small" id="sentShow">Show the file</button> <button class="btn small" id="getWorkbook">Get the Choreography Workbook</button>`

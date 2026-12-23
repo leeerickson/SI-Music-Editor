@@ -9,6 +9,7 @@ const Tags = require('./tags.js');
 const AUDIO_EXT = ['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'aif', 'aiff', 'wma', 'webm'];
 const PROJECT_EXT = 'simusic';   // an SI Music Editor project: the song's place and everything done to it, never the music
 const Zip = require('./zipfile.js');
+const SIDance = require('./si-dance-folder.js');
 const Tx = require('./transcriber.js');
 // sme-model:// serves the transcriber's downloaded files and its WebAssembly to the page (fetch can't read file://)
 protocol.registerSchemesAsPrivileged([{ scheme: 'sme-model', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
@@ -200,7 +201,9 @@ const SAVE_KINDS = {
 };
 ipcMain.handle('save:file', async (_e, kind, suggested, payload) => {
   const k = SAVE_KINDS[kind]; if (!k) throw new Error('unknown kind ' + kind);
-  const r = await dialog.showSaveDialog(win, { title: k.title, defaultPath: suggested, filters: k.filters });
+  // .dance files go to the shared SI Dance Files folder (Documents/SI Dance Files) unless the teacher picks another place.
+  const defaultPath = kind === 'dance' ? path.join(SIDance.dir(app), path.basename(String(suggested || 'song.dance'))) : suggested;
+  const r = await dialog.showSaveDialog(win, { title: k.title, defaultPath, filters: k.filters });
   if (r.canceled || !r.filePath) return null;
   let bytes;
   if (kind === 'mp3') bytes = Buffer.from(payload.bytes);
@@ -226,6 +229,14 @@ ipcMain.handle('out:write', async (_e, sub, files) => {
   const out = [];
   for (const f of files) { const p = path.join(dir, cleanName(f.name)), b = fileBytes(f); await fs.promises.writeFile(p, b); out.push({ path: p, size: b.length }); }
   return { dir, files: out };
+});
+// "Save and send to Workbook": the .dance file is written (no save dialog) to the shared SI Dance Files folder,
+// where every studio app looks first. Tests point it elsewhere with SI_DANCE_DIR.
+ipcMain.handle('dance:write', async (_e, f) => {
+  if (!f || f.kind !== 'dance') throw new Error('not a .dance file');
+  const dir = SIDance.dir(app); await fs.promises.mkdir(dir, { recursive: true });
+  const p = path.join(dir, cleanName(f.name)), b = fileBytes(f); await fs.promises.writeFile(p, b);
+  return { dir, files: [{ path: p, size: b.length }] };
 });
 // Open a file with the app the computer uses for it (a .dance file: the Choreography Workbook). '' when it opened.
 ipcMain.handle('out:open', async (_e, file) => {
