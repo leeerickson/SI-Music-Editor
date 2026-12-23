@@ -257,15 +257,15 @@ window.sme = {
     return { path: p, size: u8.length, ...(native && p.startsWith(DANCE_DIR + '/') ? { where: danceWhere } : {}) };
   },
   async outWrite(sub, list) {
-    const out = []; let danceKept = 0;
-    for (const f of list) {
-      const u8 = bytesOf(f);
-      if (f.kind === 'dance') { const r = await writeDance(sub, f.name, u8); danceKept += r.kept; out.push({ path: r.path, size: u8.length }); }
-      else out.push({ path: await writeOut(sub, f.name, u8), size: u8.length });
-    }
-    const dir = danceKept && danceKept === list.length ? danceWhere
-      : `${platform === 'ios' ? 'Files › On My iPhone › Music Editor' : 'Documents'} › ${OUT}${sub ? ' › ' + sub.replace(/\//g, ' › ') : ''}${danceKept ? ` (the .dance in ${danceWhere})` : ''}`;
-    return { dir, files: out };
+    const out = [];
+    for (const f of list) { const u8 = bytesOf(f), p = await writeOut(sub, f.name, u8); out.push({ path: p, size: u8.length }); }
+    return { dir: `${platform === 'ios' ? 'Files › On My iPhone › Music Editor' : 'Documents'} › ${OUT}${sub ? ' › ' + sub.replace(/\//g, ' › ') : ''}`, files: out };
+  },
+  // "Save and send to Workbook": the .dance goes into SI Dance Files (where the other files go if that can't be done)
+  async danceWrite(f) {
+    if (!f || f.kind !== 'dance') throw new Error('not a .dance file');
+    const u8 = bytesOf(f), r = await writeDance('', f.name, u8);
+    return { dir: r.kept ? danceWhere : `${platform === 'ios' ? 'Files › On My iPhone › Music Editor' : 'Documents'} › ${OUT}`, files: [{ path: r.path, size: u8.length }] };
   },
   // "Open in the Choreography Workbook": the share sheet, where the Workbook Player (or any app) can take it
   async outOpen(file) { try { await share([file], { title: baseName(file), dialogTitle: 'Open with' }); return ''; } catch (e) { return e.message || 'Could not share it.'; } },

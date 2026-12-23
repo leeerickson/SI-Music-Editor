@@ -1,6 +1,6 @@
 {
   "name": "si-music-editor-phone",
-  "version": "0.32.0",
+  "version": "0.33.0",
   "private": true,
   "description": "SI Music Editor for Android and iPhone: the desktop editor's app/ folder in a phone shell (Capacitor).",
   "license": "GPL-3.0-only",
