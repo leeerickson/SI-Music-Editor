@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('sme', {
   saveWav: (name, bytes) => ipcRenderer.invoke('save:wav', name, bytes),
   saveFile: (kind, name, payload) => ipcRenderer.invoke('save:file', kind, name, payload),
   outWrite: (sub, files) => ipcRenderer.invoke('out:write', sub, files),
+  danceWrite: f => ipcRenderer.invoke('dance:write', f),
   outOpen: file => ipcRenderer.invoke('out:open', file),
   outShow: file => ipcRenderer.invoke('out:show', file),
   outMail: msg => ipcRenderer.invoke('out:mail', msg),
