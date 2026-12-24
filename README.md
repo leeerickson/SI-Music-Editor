@@ -63,4 +63,21 @@ npm test                          # Linux: xvfb-run -a npm test
 
 Builds: `.github/workflows/build.yml` tests on Windows and macOS and builds installers; pushes to main publish a prerelease. Signing follows Recital Show Player (Azure Artifact Signing for Windows, Developer ID + notarization for Mac) and switches on when the repository variables `AZURE_SIGNING_ACCOUNT` / `APPLE_TEAM_ID` and their secrets are set.
 
+## Phone app (Android and iPhone)
+
+`mobile/` is the same editor in a Capacitor phone app. `npm run www` there copies `app/` into `mobile/www` and adds the phone layer: `src/sme-phone.js` stands in for Electron's main process (`window.sme`: the phone's file picker, an IndexedDB cache, the beat model in a Web Worker `src/analyse-worker.js` on onnxruntime-web, saving to the app's Documents plus the share sheet, web lookups through Capacitor's HTTP), `src/phone.css` and `src/phone-ui.js` fit it to a phone (step bar at the bottom, counts and play controls pinned, a menu sheet, pinch and two-finger scroll). The Whisper transcriber is left out (too big for a phone).
+
+.dance files are saved in SI Dance Files, the folder every SI app saves .dance files in and looks in first: on Android the phone's Documents › SI Dance Files, through the SIDanceFolder plugin (`android/app/src/main/java/com/streamingidiot/sidance`, registered in `MainActivity`; the phone asks once to allow the folder) and `src/si-files.js`, both copies of the studio kit; on an iPhone, SI Dance Files in the app's own folder in the Files app.
+
+```
+cd mobile && npm ci
+npm run www                        # needs node build/get-model.js in the repository first
+node test/phone-test.js [shots]    # ENGINE=webkit DEVICE="iPhone 15" for Safari's engine
+node test/folder-test.js           # .dance files into SI Dance Files, with a stand-in for the phone's side
+npx cap sync android               # or ios
+npm run icons                      # redraws the Android and iPhone icons from mobile/icons
+```
+
+`.github/workflows/phone.yml` tests both engines and publishes an APK (`android-v<version>-build<run>`) and an unsigned .ipa (`ios-v<version>-build<run>`) as prereleases on every push that touches the app.
+
 Licence: GPL-3.0.

@@ -1,8 +1,11 @@
 {
   "name": "si-music-editor",
   "productName": "SI Music Editor",
-  "version": "0.32.0",
-  "updates": { "github": "leeerickson/SI-Music-Editor", "tagPrefix": "v" },
+  "version": "0.33.0",
+  "updates": {
+    "github": "leeerickson/SI-Music-Editor",
+    "tagPrefix": "v"
+  },
   "description": "A music editor for dance teachers: beat-mapped counts of 8, cuts and moves that keep the count, Audio Fixer and Mid Verb.",
   "main": "main.js",
   "author": "Streaming Idiot",

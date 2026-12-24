@@ -759,7 +759,7 @@
       else ({ select: () => sec.select(run), split: () => sec.splitAt(S.pick), join: () => sec.joinBefore(run.k), redetect: sec.redetect })[b.dataset.do]();
     };
   }
-  window.addEventListener('mousedown', e => { const m = $('secMenu'); if (!m.hidden && !m.contains(e.target)) m.hidden = true; }, true);
+  window.addEventListener('pointerdown', e => { const m = $('secMenu'); if (!m.hidden && !m.contains(e.target)) m.hidden = true; }, true);
 
   // ---------- find this song ----------
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -1532,7 +1532,7 @@
     const df = await danceFile(f, kind), data = df.data;
     saveNote('Writing the .dance file…');
     const r = await api.saveFile('dance', df.name, { data, audio: df.audio });
-    saveNote(r ? `Saved <b>${esc(r.path.split(/[\\/]/).pop())}</b> (${sizeText(r.size)}): ${data.project.bpm} BPM, ${data.si.eights.length} eights, ${data.project.sections.length} sections${data.si.lyrics.length ? `, ${data.si.lyrics.length} lyric lines` : ''}.` : '');
+    saveNote(r ? `Saved <b>${esc(r.path.split(/[\\/]/).pop())}</b>${r.where ? ` in ${esc(r.where)}` : ''} (${sizeText(r.size)}): ${data.project.bpm} BPM, ${data.si.eights.length} eights, ${data.project.sections.length} sections${data.si.lyrics.length ? `, ${data.si.lyrics.length} lyric lines` : ''}.` : '');
   });
   /** The project: where the song is and everything done to it. The music file is never changed. */
   const projectData = () => ({ app: 'si-music-editor', kind: 'project', format: 1, saved: new Date().toISOString(), version: appVersion,
@@ -1932,7 +1932,7 @@
   let hover = -1, drag = null, moveHover = -1, secDrag = null, scrub = false, wordDrag = null;
   /** Is the pointer on the playhead (the line or its handle)? Then it can be dragged. */
   const onPlayhead = e => { if (!S.song) return false; const r = cv.getBoundingClientRect(), y = e.clientY - r.top; if (y < 24) return false;
-    return Math.abs(e.clientX - r.left - (now() - S.view.start) / span() * r.width) < 7; };
+    return Math.abs(e.clientX - r.left - (now() - S.view.start) / span() * r.width) < (e.pointerType === 'touch' ? 16 : 7); };   // a fingertip is wider than the mouse
   const runT0 = r => (r.a === 0 ? 0 : S.map.beats[r.a]), runT1 = r => (r.b < S.map.beats.length ? S.map.beats[r.b] : S.song.duration);
   /** Where a dragged section would go: before the nearest section start, or before the nearest 1 if that's much closer. */
   function secDropAt(t) {
@@ -1958,8 +1958,9 @@
   }
   const timeAt = e => { const r = cv.getBoundingClientRect(); return S.view.start + (e.clientX - r.left) / r.width * span(); };
   const cellAt = t => { const B = S.map.beats; let i = Counts.nearestBeat(S.map, t); if (B[i] > t && i > 0) i--; return Math.max(0, i); };
-  cv.addEventListener('mousemove', e => {
-    if (!S.map) return;
+  // pointer events, so a finger works like the mouse (the phone app); a second finger is left to pinch and pan
+  cv.addEventListener('pointermove', e => {
+    if (!S.map || !e.isPrimary) return;
     if (secDrag) {
       if (Math.abs(e.clientX - secDrag.x) > 5) secDrag.moved = true;
       if (secDrag.moved) { const to = secDrag.edge ? edgeTarget(timeAt(e)) : secDropAt(timeAt(e)); if (to !== secDrag.to) { secDrag.to = to; draw(); } }
@@ -1980,9 +1981,9 @@
     }
     const h = Counts.nearestBeat(S.map, timeAt(e)); if (h !== hover) { hover = h; draw(); }
   });
-  cv.addEventListener('mouseleave', () => { hover = -1; moveHover = -1; draw(); });
-  cv.addEventListener('mousedown', e => {
-    if (!S.map || e.button !== 0) return;
+  cv.addEventListener('pointerleave', () => { hover = -1; moveHover = -1; draw(); });
+  cv.addEventListener('pointerdown', e => {
+    if (!S.map || e.button !== 0 || !e.isPrimary) return;
     if (S.mode === 'move') { const i = dropAt(timeAt(e)); moveHover = -1; edits.moveTo(i); return; }
     if (S.mode === 'word' && e.clientY - cv.getBoundingClientRect().top >= 24) { const t = timeAt(e); wordDrag = { t }; S.word = { a: t, b: t }; draw(); return; }
     if (onPlayhead(e)) { scrub = true; draw(); return; }
@@ -1996,7 +1997,10 @@
     }
     drag = { cell: cellAt(timeAt(e)), x: e.clientX, moved: false };
   });
-  window.addEventListener('mouseup', e => {
+  // a pinch (phone-ui.js) or the system taking the touch: whatever was being dragged is dropped, nothing changes
+  window.addEventListener('pointercancel', () => { if (scrub || wordDrag || secDrag || drag || ovDrag) { scrub = false; wordDrag = null; secDrag = null; drag = null; ovDrag = false; draw(); } });
+  window.addEventListener('pointerup', e => {
+    if (!e.isPrimary) return;
     if (scrub) { scrub = false; draw(); return; }
     if (wordDrag) { wordDrag = null; if (!S.word || S.word.b - S.word.a < 0.05) S.word = null; S.wordType = null; showWordBox(); refresh(); if (S.word) play(Math.max(0, S.word.a - 1)); return; }
     if (secDrag) {
@@ -2020,9 +2024,9 @@
   }, { passive: false });
   let ovDrag = false;
   const ovTime = e => { const r = ov.getBoundingClientRect(); return (e.clientX - r.left) / r.width * S.song.duration; };
-  ov.addEventListener('mousedown', e => { if (!S.map) return; ovDrag = true; S.view.start = ovTime(e) - span() / 2; viewClamp(); draw(); });
-  window.addEventListener('mousemove', e => { if (ovDrag) { S.view.start = ovTime(e) - span() / 2; viewClamp(); draw(); } });
-  window.addEventListener('mouseup', e => { if (ovDrag) { ovDrag = false; holdView(); if (!playing) seek(Math.max(0, ovTime(e))); } });
+  ov.addEventListener('pointerdown', e => { if (!S.map || !e.isPrimary) return; ovDrag = true; S.view.start = ovTime(e) - span() / 2; viewClamp(); draw(); });
+  window.addEventListener('pointermove', e => { if (ovDrag && e.isPrimary) { S.view.start = ovTime(e) - span() / 2; viewClamp(); draw(); } });
+  window.addEventListener('pointerup', e => { if (ovDrag && e.isPrimary) { ovDrag = false; holdView(); if (!playing) seek(Math.max(0, ovTime(e))); } });
   function zoom(dir) { if (!S.map) return; const c = S.view.start + span() / 2; S.view.zoom = Math.max(0, Math.min(ZOOMS.length - 1, S.view.zoom + dir)); S.view.start = c - span() / 2; refresh(); }
 
   // ---------- buttons, keys, menu, drop ----------

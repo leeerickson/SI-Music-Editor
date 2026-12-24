@@ -1,0 +1,174 @@
+name: SI Music Editor phone build
+# The phone app (mobile/): tests it on phone-sized screens in Chrome's and Safari's engines, then builds an Android
+# APK and an unsigned iPhone .ipa, and publishes each as a prerelease (android-v<version>-build<run>,
+# ios-v<version>-build<run>). The desktop app's updater only looks at v<version> tags, so it never offers these.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths: ['mobile/**', 'app/**', 'analyser.js', 'tags.js', 'songlinks.js', 'zipfile.js', 'package.json', 'build/get-model.js', '.github/workflows/phone.yml']
+permissions:
+  contents: write
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+          cache-dependency-path: |
+            mobile/android/**/*.gradle*
+            mobile/android/**/gradle-wrapper.properties
+      # Maven Central sometimes turns builds away ("429 Too Many Requests"): look in Google's copy of it first
+      - name: Use Google's mirror of Maven Central first
+        working-directory: .
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/maven-mirror.gradle <<'GRADLE'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          allprojects {
+            buildscript { repositories { maven { url mirror } } }
+            repositories { maven { url mirror } }
+          }
+          GRADLE
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Get the beat model and the test song
+        working-directory: .
+        run: node build/get-model.js --ref
+      - run: npm ci
+      - name: Make the phone app's web folder
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          SME_PLATFORM: android
+        run: npm run www
+      - name: Test on a phone-sized touch screen (Chrome's engine, as in Android)
+        run: |
+          npx playwright install --with-deps chromium
+          node test/phone-test.js shots
+      - name: Test the SI Dance Files folder (a stand-in for the phone's side)
+        run: node test/folder-test.js
+      - name: Build the APK
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          npx cap sync android
+          cd android && chmod +x gradlew && (./gradlew assembleDebug --no-daemon || (sleep 60 && ./gradlew assembleDebug --no-daemon))
+      - id: ver
+        run: echo "v=$(node -p "require('../package.json').version")" >> "$GITHUB_OUTPUT"
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk "SI-Music-Editor-${{ steps.ver.outputs.v }}.apk"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: si-music-editor-android
+          path: |
+            mobile/SI-Music-Editor-*.apk
+            mobile/shots/*.png
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-v${{ steps.ver.outputs.v }}-build${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: SI Music Editor ${{ steps.ver.outputs.v }} for Android (build ${{ github.run_number }})
+          prerelease: true
+          make_latest: false
+          files: mobile/SI-Music-Editor-*.apk
+          body: |
+            **SI Music Editor for Android phones**: the same editor as on the computer (beat-mapped counts, cuts, Audio Fixer and Mid Verb, MP3 and .dance), made for a phone.
+
+            **To install:** open this page on your Android phone, tap **SI-Music-Editor-…apk** below, then open the download.
+            Android will ask you to allow installing apps from your browser (or Files app): turn that on, go back, and tap **Install**.
+            Play Protect may warn that it doesn't recognise the app; tap **Install anyway**.
+
+            Test build: signed with a test key, not from the Play Store. Writing down lyrics from the singing is only in the computer version.
+  ios:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: mobile
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Get the beat model and the test song
+        working-directory: .
+        run: node build/get-model.js --ref
+      - run: npm ci
+      - id: ver
+        run: echo "v=$(node -p "require('../package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Make the phone app's web folder
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          SME_PLATFORM: ios
+        run: npm run www
+      - name: Test on an iPhone-sized screen (Safari's engine, as in the iPhone app)
+        run: |
+          npx playwright install webkit
+          ENGINE=webkit DEVICE="iPhone 15" node test/phone-test.js shots
+      - name: Copy the app into the Xcode project
+        run: npx cap sync ios
+      - name: Build for the iPhone Simulator
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION=${{ steps.ver.outputs.v }} CURRENT_PROJECT_VERSION=${{ github.run_number }} build | tail -25
+      - name: Launch it in the Simulator and take a screenshot
+        run: |
+          UDID=$(xcrun simctl list devices available -j | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')).devices; const all=Object.entries(d).filter(([k])=>k.includes('iOS')).flatMap(([,v])=>v); const p=all.find(x=>/^iPhone \d+( Pro)?$/.test(x.name))||all.find(x=>x.name.startsWith('iPhone')); console.log(p.udid); console.error('Simulator: '+p.name)")
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          APP=$(find build/sim -name App.app -path '*iphonesimulator*' | head -1)
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" com.streamingidiot.musiceditor
+          sleep 15
+          xcrun simctl io "$UDID" screenshot shots/simulator-launch.png
+      - name: Build an unsigned .ipa (to sign with your Apple ID using Sideloadly or AltStore)
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Release -sdk iphoneos \
+            -derivedDataPath build/dev CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION=${{ steps.ver.outputs.v }} CURRENT_PROJECT_VERSION=${{ github.run_number }} build | tail -25
+          APP=$(find build/dev -name App.app -path '*Release-iphoneos*' | head -1)
+          rm -rf ipa && mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
+          (cd ipa && zip -qry "../SI-Music-Editor-${{ steps.ver.outputs.v }}-unsigned.ipa" Payload)
+          ls -la *.ipa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: si-music-editor-iphone
+          path: |
+            mobile/shots/*.png
+            mobile/*.ipa
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-v${{ steps.ver.outputs.v }}-build${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: SI Music Editor ${{ steps.ver.outputs.v }} for iPhone (build ${{ github.run_number }}, unsigned)
+          prerelease: true
+          make_latest: false
+          files: |
+            mobile/*.ipa
+            mobile/shots/simulator-launch.png
+          body: |
+            **SI Music Editor for iPhone**: the same editor as on the computer (beat-mapped counts, cuts, Audio Fixer and Mid Verb, MP3 and .dance), made for a phone.
+
+            This build is **not signed**, so it can't be installed by tapping it. Until the Apple Developer account is ready (then it goes to TestFlight), you can install it on your own iPhone with a free tool:
+            1. On a Mac or Windows PC, install **Sideloadly** (sideloadly.io) and plug in your iPhone.
+            2. Drag **SI-Music-Editor-…-unsigned.ipa** into Sideloadly, enter your Apple ID, and click **Start**.
+            3. On the iPhone: **Settings → General → VPN & Device Management**, trust your Apple ID; on iOS 16+ also turn on **Settings → Privacy & Security → Developer Mode**.
+            Apps signed with a free Apple ID stop opening after 7 days; reinstall to refresh.
+
+            Saved songs go to **Files → On My iPhone → Music Editor**, and the share sheet opens so you can send them on. Writing down lyrics from the singing is only in the computer version. Needs iOS 16.4 or newer.

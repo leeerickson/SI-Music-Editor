@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['**']
-    paths-ignore: ['tools/export_beat_this.py', '.github/workflows/model.yml', '**.md']
+    paths-ignore: ['tools/export_beat_this.py', '.github/workflows/model.yml', '**.md', 'mobile/**', '.github/workflows/phone.yml']
 permissions:
   contents: write
 jobs:
