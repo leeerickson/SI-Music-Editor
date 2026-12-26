@@ -2,7 +2,13 @@
 
 A music editor for dance teachers. Open a song, see it in counts of 8, highlight the counts to cut, move or repeat, and get a finished track that still counts cleanly and doesn't jump. Then polish it with Audio Fixer and Mid Verb.
 
-Part of the Streaming Idiot studio tools (Recital Show Player, Choreography Workbook, SI Class Player, SI Storage, SI Screensaver).
+![SI Music Editor on a computer and a phone](docs/studio-tools/studio-tools-si-music-editor.jpg)
+
+Part of the Streaming Idiot [studio tools](https://streamingidiot.com/tools/studio-tools/) (Recital Show Player, Choreography Workbook, SI Class Player, SI Storage, SI Screensaver). It hands songs on as `.dance` files:
+
+| Build the dance: [Choreography Workbook](https://github.com/leeerickson/Choreography-Workbook) | Practise it: [SI Class Player](https://github.com/leeerickson/SI-Class-Player) |
+|---|---|
+| ![Choreography Workbook](docs/studio-tools/studio-tools-choreography-workbook.jpg) | ![SI Class Player](docs/studio-tools/studio-tools-si-class-player.jpg) |
 
 ## What works now (0.22)
 
